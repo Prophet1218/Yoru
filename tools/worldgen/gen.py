@@ -262,6 +262,12 @@ def main(preview=None):
     H = Hf * (1 - zw) + Hc * zw
     H = np.where(np.isnan(H), Hf, H).astype(np.float32)
     H.tofile("world/terrain.bin")
+    # Beach mask (vertex colour): land within ~30 m of the sea, low, outside the flat zone
+    sea_m = H < -0.3
+    dsea = ndimage.distance_transform_edt(~sea_m, sampling=STEP)
+    inside = (X > ZONE[0]) & (X < ZONE[2]) & (Z > ZONE[1]) & (Z < SEA_Z + 5)
+    beach = (1 - smoothstep(12, 30, dsea)) * (1 - smoothstep(3.0, 5.0, H)) * (~sea_m) * (~inside)
+    (np.clip(beach, 0, 1) * 255).astype(np.uint8).tofile("world/beach.bin")
     land_frac = float((H > 0).mean())
     info = {"x0": X0, "z0": Z0, "step": STEP, "nx": NX, "nz": NZ, "volcano": list(VOLCANO), "roads": []}
     for r in roads:

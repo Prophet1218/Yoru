@@ -854,16 +854,16 @@ static func _island_scenery(c) -> void:
 	var b: Rect2 = t.bounds()
 	var zone_big: Rect2 = c.ZONE.grow(30.0)
 	# Forests: denser in patches and on the hills, none on rock or beaches
-	for k in 30000:
+	for k in 100000:
 		var x := rng.randf_range(b.position.x, b.end.x)
 		var z := rng.randf_range(b.position.y, b.end.y)
 		if zone_big.has_point(Vector2(x, z)):
 			continue
 		var h: float = t.height(x, z)
-		if h < 3.2 or h > 175.0:
+		if h < 3.2 or h > 180.0:
 			continue
 		var dens := noise.get_noise_2d(x, z) * 0.5 + 0.5
-		var want := clampf((dens - 0.38) * 2.4, 0.0, 1.0) * (1.0 if h > 20.0 else 0.4)
+		var want := clampf((dens - 0.3) * 2.6, 0.0, 1.0) * (1.0 if h > 18.0 else 0.45)
 		if rng.randf() > want:
 			continue
 		var nrm: Vector3 = t.normal(x, z)

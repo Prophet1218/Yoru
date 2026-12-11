@@ -225,6 +225,9 @@ func _physics_process(delta: float) -> void:
 	car.in_handbrake = Input.is_action_pressed("handbrake") or touch.handbrake
 	if Input.is_action_just_pressed("reset_car"):
 		_reset_car()
+	# Drove into the sea: back onto the nearest road
+	if car.base_y < -0.9:
+		_reset_car()
 	if Input.is_action_just_pressed("time_skip"):
 		atmo.skip_hour()
 	if Input.is_action_just_pressed("weather_next"):

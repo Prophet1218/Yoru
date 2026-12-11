@@ -69,14 +69,14 @@ void fragment() {
 			// Forest floor on the hills
 			col = mix(col, vec3(0.03, 0.05, 0.025) * (0.8 + 0.4 * n2), smoothstep(20.0, 45.0, y) * 0.8);
 			// Beaches
-			float sand = 1.0 - smoothstep(1.6, 2.8, y + (n - 0.5) * 1.2);
+			float sand = smoothstep(0.25, 0.6, COLOR.r + (n - 0.5) * 0.3);
 			col = mix(col, vec3(0.42, 0.37, 0.27) * (0.85 + 0.25 * n2), sand);
 			// Rock on steep slopes and high up
 			float rock = smoothstep(0.32, 0.5, slope + (n - 0.5) * 0.15) + smoothstep(150.0, 185.0, y + n * 25.0);
 			vec3 stone = mix(vec3(0.11, 0.1, 0.09), vec3(0.17, 0.15, 0.13), fbm(p * 0.08)) * (0.8 + 0.4 * n2);
 			col = mix(col, stone, clamp(rock, 0.0, 1.0));
 			// Snow cap on the volcano
-			float snow = smoothstep(205.0, 222.0, y + (n - 0.5) * 30.0) * (1.0 - smoothstep(0.45, 0.65, slope));
+			float snow = smoothstep(222.0, 236.0, y + (n - 0.5) * 30.0) * (1.0 - smoothstep(0.45, 0.65, slope));
 			col = mix(col, vec3(0.78, 0.8, 0.85), snow);
 			rough = mix(0.95, 0.6, snow);
 		}

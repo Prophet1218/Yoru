@@ -12,6 +12,7 @@ var step := 8.0
 var nx := 0
 var nz := 0
 var heights := PackedFloat32Array()
+var beach := PackedByteArray()
 var roads: Array = []
 var volcano := Vector4.ZERO # x, z, height, sigma
 
@@ -32,6 +33,11 @@ func load_world() -> bool:
 	heights = FileAccess.get_file_as_bytes("res://world/terrain.bin").to_float32_array()
 	if heights.size() != nx * nz:
 		return false
+	if FileAccess.file_exists("res://world/beach.bin"):
+		beach = FileAccess.get_file_as_bytes("res://world/beach.bin")
+	if beach.size() != nx * nz:
+		beach = PackedByteArray()
+		beach.resize(nx * nz)
 	for r in info["roads"]:
 		var flat: Array = r["pts"]
 		var pts := PackedVector3Array()
@@ -94,9 +100,11 @@ func _chunk(parent: Node3D, mat: Material, cx: int, cz: int, w: int, d: int) -> 
 		return # open sea: the water plane covers it
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
 	var idx := PackedInt32Array()
 	verts.resize((w + 1) * (d + 1))
 	norms.resize(verts.size())
+	cols.resize(verts.size())
 	var k := 0
 	for j in d + 1:
 		for i in w + 1:
@@ -106,6 +114,7 @@ func _chunk(parent: Node3D, mat: Material, cx: int, cz: int, w: int, d: int) -> 
 			var hx := _h(gx + 1, gz) - _h(gx - 1, gz)
 			var hz := _h(gx, gz + 1) - _h(gx, gz - 1)
 			norms[k] = Vector3(-hx, 2.0 * step, -hz).normalized()
+			cols[k] = Color(beach[clampi(gz, 0, nz - 1) * nx + clampi(gx, 0, nx - 1)] / 255.0, 0.0, 0.0)
 			k += 1
 	for j in d:
 		for i in w:
@@ -118,6 +127,7 @@ func _chunk(parent: Node3D, mat: Material, cx: int, cz: int, w: int, d: int) -> 
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
