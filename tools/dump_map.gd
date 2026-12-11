@@ -48,6 +48,16 @@ func _initialize() -> void:
 		if ch is Node3D and ch.has_method("set_headlights"):
 			print("car %.1f %.1f %.3f" % [ch.position.x, ch.position.z, ch.rotation.y])
 	print("labels %d" % c._labels.size())
+	var jn := 0
+	for ch in c.get_children():
+		if ch is MeshInstance3D and ch.material_override is ShaderMaterial:
+			var sm: ShaderMaterial = ch.material_override
+			if sm.get_shader_parameter("mode") == 3:
+				jn += 1
+				var ab: AABB = ch.get_aabb()
+				var vc: int = ch.mesh.surface_get_array_len(0) if ch.mesh and ch.mesh.get_surface_count() > 0 else -1
+				print("junction %.1f %.1f %.1f %.1f %.2f verts %d" % [ab.position.x, ab.position.z, ab.size.x, ab.size.z, ab.position.y, vc])
+	print("junctions %d nodes %d" % [jn, c.nodes.size()])
 	print("spawn %.1f %.1f" % [c.spawn_position.x, c.spawn_position.z])
 	print("MAPDUMP_END")
 	quit()

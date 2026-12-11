@@ -93,6 +93,7 @@ select{min-height:40px;background:#1d2138;border:1px solid var(--line);border-ra
       <span><i style="background:#9fd3ff"></i>parti út</span>
       <span><i style="background:#ff3d5a"></i>túl meredek</span>
       <span><i style="background:#ff3d7f"></i>város (zárolt)</span>
+      <span><i style="background:#3de0ff"></i>H = híd</span>
     </div>
   </section>
   <section>
@@ -101,6 +102,7 @@ select{min-height:40px;background:#1d2138;border:1px solid var(--line);border-ra
       <li>Görgő: nagyítás · jobb egérgomb vagy két ujj: mozgatás</li>
       <li>Út rajzolás: kattints pontokat, Enter vagy dupla katt a végén. A végek automatikusan rápattannak a közeli útra vagy a Wangan gyűrűre.</li>
       <li>Út szerkesztés: pont húzása · kattintás az úton: új pont · Delete: pont törlése</li>
+      <li>Ahol két út keresztezi egymást, ott híd lesz (kék H). Út szerkesztésben a H-ra kattintva választhatod ki, melyik út menjen felül; üres H = automatikus.</li>
       <li>A pirosan jelzett szakaszok túl meredekek: ott a játék bevágást csinál, ezért jobb kanyargósabban vezetni az utat.</li>
       <li>Ctrl+Z: visszavonás. A munkád a böngészőben is mentődik.</li>
       <li>Kész? Exportáld, a fájlt tedd ide: <b>world/design/yoru_map.json</b>, és pushold a GitHub Desktoppal.</li>
@@ -140,9 +142,10 @@ function encode(H){ const a = new Int16Array(H.length); for (let i = 0; i < H.le
 function fromJSON(d){
   if (!d || !d.heights || !d.nx) throw new Error('hibás fájl');
   return {x0:+d.x0, z0:+d.z0, step:+d.step, nx:d.nx|0, nz:d.nz|0, H:decode(d.heights, (d.nx|0) * (d.nz|0)),
-    roads:(d.roads || []).filter(r => r.pts && r.pts.length).map(r => ({name:String(r.name || ''), type:TYPES[r.type] ? r.type : 'parti', pts:r.pts.map(p => [+p[0], +p[1]])}))};
+    roads:(d.roads || []).filter(r => r.pts && r.pts.length).map(r => ({name:String(r.name || ''), type:TYPES[r.type] ? r.type : 'parti', pts:r.pts.map(p => [+p[0], +p[1]])})),
+    over:(d.crossings || []).map(c => ({x:+c.x, z:+c.z, over:c.over|0}))};
 }
-function toJSON(){ return {version:1, x0:M.x0, z0:M.z0, step:M.step, nx:M.nx, nz:M.nz, heights:encode(M.H), roads:M.roads.map(r => ({name:r.name, type:r.type, pts:r.pts.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])}))}; }
+function toJSON(){ return {version:1, x0:M.x0, z0:M.z0, step:M.step, nx:M.nx, nz:M.nz, heights:encode(M.H), crossings:M.over.map(c => ({x:Math.round(c.x), z:Math.round(c.z), over:c.over})), roads:M.roads.map(r => ({name:r.name, type:r.type, pts:r.pts.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])}))}; }
 
 // --- terrain ---------------------------------------------------------------
 const hAt = (i, j) => M.H[Math.max(0, Math.min(M.nz - 1, j)) * M.nx + Math.max(0, Math.min(M.nx - 1, i))];
@@ -169,7 +172,7 @@ function repaint(i0 = 0, j0 = 0, i1 = M.nx - 1, j1 = M.nz - 1){
   }
   octx.putImageData(img, 0, 0);
 }
-function setMap(m){ M = m; off.width = M.nx; off.height = M.nz; img = octx.createImageData(M.nx, M.nz); repaint(); active = -1; sel = {r:-1, p:-1}; draw(); }
+function setMap(m){ M = m; if (!M.over) M.over = []; crossDirty = true; off.width = M.nx; off.height = M.nz; img = octx.createImageData(M.nx, M.nz); repaint(); active = -1; sel = {r:-1, p:-1}; draw(); }
 
 // --- splines (same Catmull-Rom as the generator) -----------------------------
 function spline(pts, step = 6){
@@ -189,6 +192,44 @@ function grades(sp, limit){
   // smoothed terrain height along the road, grade per sample
   const hs = sp.map(p => height(p[0], p[1])), sm = hs.map((_, i) => { let a = 0, n = 0; for (let k = -14; k <= 14; k++){ const v = hs[i + k]; if (v !== undefined){ a += v; n++; } } return a / n; });
   return sp.map((p, i) => { if (!i) return false; const d = Math.hypot(p[0] - sp[i - 1][0], p[1] - sp[i - 1][1]) || 1; return Math.abs(sm[i] - sm[i - 1]) / d > limit * 1.6 && !locked(p[0], p[1]); });
+}
+
+// --- crossings: where roads pass over each other (a bridge in the game) ------
+let crossings = [], crossDirty = true;
+function segX(a, b, c, d){
+  const r = [b[0] - a[0], b[1] - a[1]], q = [d[0] - c[0], d[1] - c[1]], den = r[0] * q[1] - r[1] * q[0];
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c[0] - a[0]) * q[1] - (c[1] - a[1]) * q[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + r[0] * t, a[1] + r[1] * t] : null;
+}
+function computeCrossings(){
+  const segs = [], grid = new Map();
+  M.roads.forEach((rd, ri) => { const sp = spline(rd.pts, 6); let acc = 0; const tot = [0];
+    for (let i = 1; i < sp.length; i++){ acc += Math.hypot(sp[i][0] - sp[i - 1][0], sp[i][1] - sp[i - 1][1]); tot.push(acc); }
+    for (let i = 1; i < sp.length; i++){ const sg = {r:ri, i, a:sp[i - 1], b:sp[i], d:tot[i], L:acc};
+      const k = Math.floor((sp[i][0] + 4000) / 50) + ',' + Math.floor((sp[i][1] + 4000) / 50);
+      if (!grid.has(k)) grid.set(k, []); grid.get(k).push(sg); segs.push(sg); } });
+  const out = [];
+  for (const sg of segs){
+    const gx = Math.floor((sg.b[0] + 4000) / 50), gz = Math.floor((sg.b[1] + 4000) / 50);
+    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) for (const o of grid.get((gx + ox) + ',' + (gz + oz)) || []){
+      if (o.r < sg.r || (o.r === sg.r && o.i <= sg.i + 10)) continue;
+      if (Math.min(sg.d, sg.L - sg.d) < 30 || Math.min(o.d, o.L - o.d) < 30) continue;
+      const p = segX(sg.a, sg.b, o.a, o.b);
+      if (p && !out.some(c => Math.hypot(c.x - p[0], c.z - p[1]) < 40)) out.push({x:p[0], z:p[1], a:sg.r, b:o.r});
+    }
+  }
+  crossings = out; crossDirty = false;
+}
+const overOf = c => { const o = M.over.find(v => Math.hypot(v.x - c.x, v.z - c.z) < 35); return o ? o.over : -1; };
+function toggleCrossing(c){
+  pushUndo();
+  const cur = overOf(c), next = cur === -1 ? c.a : (cur === c.a && c.b !== c.a ? c.b : -1);
+  M.over = M.over.filter(v => Math.hypot(v.x - c.x, v.z - c.z) >= 35);
+  if (next >= 0) M.over.push({x:c.x, z:c.z, over:next});
+  const nm = i => (TYPES[M.roads[i].type] === TYPES.autopalya ? 'autópálya' : M.roads[i].type === 'hegyi' ? 'hegyi út' : 'parti út') + ' #' + (i + 1);
+  say(next < 0 ? 'Híd: automatikus (a magasabban futó út megy felül).' : 'Híd: a(z) ' + nm(next) + ' megy felül.' + (c.a === c.b ? ' (Ugyanaz az út keresztezi önmagát: a hurok kezdete vagy vége megy felül.)' : ''));
+  draw(); save();
 }
 
 // --- view --------------------------------------------------------------------
@@ -222,6 +263,11 @@ function draw(){
       ctx.beginPath(); ctx.arc(sx(p[0]), sy(p[1]), ri === sel.r && pi === sel.p ? 7 : 5, 0, 7);
       ctx.fillStyle = ri === sel.r && pi === sel.p ? '#3de0ff' : '#10121f'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = t.c; ctx.stroke(); });
   });
+  if (crossDirty) computeCrossings();
+  crossings.forEach(c => { const o = overOf(c), x = sx(c.x), y = sy(c.z);
+    if (o >= 0){ const sp = spline(M.roads[o].pts).filter(q => Math.hypot(q[0] - c.x, q[1] - c.z) < 40); poly(sp, Math.max(TYPES[M.roads[o].type].w * view.s, 2.5) + 3, '#3de0ff'); poly(sp, Math.max(TYPES[M.roads[o].type].w * view.s, 2.5), TYPES[M.roads[o].type].c); }
+    ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.fillStyle = o >= 0 ? '#3de0ff' : 'rgba(16,18,31,.85)'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#3de0ff'; ctx.stroke();
+    ctx.fillStyle = o >= 0 ? '#06121a' : '#3de0ff'; ctx.font = '800 11px "M PLUS 1p",sans-serif'; ctx.textAlign = 'center'; ctx.fillText('H', x, y + 4); ctx.textAlign = 'start'; });
   if (cursor && isBrush()){ ctx.beginPath(); ctx.arc(sx(cursor[0]), sy(cursor[1]), +radius.value * view.s, 0, 7); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.stroke(); }
   if (cursor && tool === 'road' && active >= 0){ const rd = M.roads[active], last = rd.pts[rd.pts.length - 1], sn = snap(cursor, active) || cursor;
     ctx.setLineDash([4, 4]); poly([last, sn], 2, '#3de0ff'); ctx.setLineDash([]); }
@@ -230,8 +276,8 @@ function draw(){
 // --- editing -----------------------------------------------------------------
 const radius = document.getElementById('radius'), strength = document.getElementById('strength');
 const isBrush = () => ['raise', 'lower', 'smooth', 'flatten', 'land', 'sea'].includes(tool);
-function pushUndo(){ undoStack.push({H:M.H.slice(), roads:JSON.stringify(M.roads)}); if (undoStack.length > 40) undoStack.shift(); }
-function undo(){ const u = undoStack.pop(); if (!u){ say('Nincs mit visszavonni.'); return; } M.H = u.H; M.roads = JSON.parse(u.roads); active = -1; sel = {r:-1, p:-1}; repaint(); draw(); save(); }
+function pushUndo(){ crossDirty = true; undoStack.push({H:M.H.slice(), roads:JSON.stringify(M.roads), over:JSON.stringify(M.over)}); if (undoStack.length > 40) undoStack.shift(); }
+function undo(){ const u = undoStack.pop(); if (!u){ say('Nincs mit visszavonni.'); return; } M.H = u.H; M.roads = JSON.parse(u.roads); M.over = JSON.parse(u.over || '[]'); crossDirty = true; active = -1; sel = {r:-1, p:-1}; repaint(); draw(); save(); }
 function brush(x, z, dt){
   const R = +radius.value, st = +strength.value / 100, n = Math.ceil(R / M.step);
   const ci = Math.round((x - M.x0) / M.step), cj = Math.round((z - M.z0) / M.step);
@@ -268,7 +314,7 @@ function finishRoad(){
   const rd = M.roads[active];
   if (rd.pts.length < 2){ M.roads.splice(active, 1); say('Az úthoz legalább két pont kell.'); }
   else say('Út kész: ' + rd.pts.length + ' pont.');
-  active = -1; draw(); save();
+  active = -1; crossDirty = true; draw(); save();
 }
 function deletePoint(){
   if (sel.r < 0) return;
@@ -280,7 +326,7 @@ function deletePoint(){
 function deleteRoad(){
   const r = active >= 0 ? active : sel.r;
   if (r < 0){ say('Előbb válassz ki egy utat (Út szerkesztés, kattints egy pontjára).'); return; }
-  pushUndo(); M.roads.splice(r, 1); active = -1; sel = {r:-1, p:-1}; draw(); save(); say('Út törölve.');
+  pushUndo(); M.roads.splice(r, 1); M.over = M.over.filter(c => c.over !== r).map(c => ({...c, over:c.over > r ? c.over - 1 : c.over})); active = -1; sel = {r:-1, p:-1}; draw(); save(); say('Út törölve.');
 }
 
 // --- pointer -----------------------------------------------------------------
@@ -300,8 +346,10 @@ cv.addEventListener('pointerdown', e => {
     const p = snap(w, active) || w;
     if (active < 0){ M.roads.push({name:'', type:document.getElementById('rtype').value, pts:[p]}); active = M.roads.length - 1; say('Kattints a további pontokra, a végén Enter vagy dupla katt.'); }
     else M.roads[active].pts.push(p);
-    draw();
+    crossDirty = true; draw();
   } else if (tool === 'move'){
+    const hc = crossings.find(c => Math.hypot(sx(c.x) - px, sy(c.z) - py) < 12);
+    if (hc){ toggleCrossing(hc); return; }
     const h = hitPoint(px, py);
     if (h){ pushUndo(); sel = h; drag = {pt:h}; draw(); return; }
     const s = hitSegment(px, py);
@@ -322,7 +370,7 @@ cv.addEventListener('pointermove', e => {
     rd.pts[drag.pt.p] = (end && snap(cursor, drag.pt.r)) || cursor.slice(); }
   draw();
 });
-function up(e){ pts.delete(e.pointerId); if (pts.size < 2) pinch = null; if (drag || panning) save(); drag = null; panning = null; }
+function up(e){ pts.delete(e.pointerId); if (pts.size < 2) pinch = null; if (drag || panning) save(); if (drag && drag.pt){ crossDirty = true; draw(); } drag = null; panning = null; }
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('pointerleave', () => { cursor = null; draw(); });
 cv.addEventListener('wheel', e => { e.preventDefault(); const [px, py] = local(e), w = [wx(px), wz(py)];

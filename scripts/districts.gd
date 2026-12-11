@@ -756,12 +756,55 @@ static func _island_roads(c) -> void:
 			var p := Vector2(s[end].x, s[end].z)
 			if c.ZONE.has_point(p):
 				gaps.append([p, 22.0])
+		for b in r.get("bridges", []):
+			_bridge(c, s, hw, int(b[0]), int(b[1]), roads[int(b[2])])
 		if mode == 1:
 			barriers(c, s, hw, false, gaps, "barrier", 3)
 			gantry = _expressway_dressing(c, s, hw, gaps, gantry)
 		else:
 			barriers(c, s, hw, false, gaps, "rail", 3)
 			_mountain_dressing(c, s, hw, gaps)
+
+
+## Bridge deck under the road between samples i0..i1, with piers that keep clear of the
+## road passing underneath.
+static func _bridge(c, s: PackedVector3Array, hw: float, i0: int, i1: int, lower: Dictionary) -> void:
+	var t = c.terrain
+	var ls: PackedVector3Array = lower["s"]
+	var lhw: float = float(lower["width"]) * 0.5
+	for i in range(i0, i1, 2):
+		var j := mini(i + 2, i1)
+		var a := s[i]
+		var b := s[j]
+		var mid := (a + b) * 0.5
+		var dv := b - a
+		var yaw := atan2(dv.x, dv.z)
+		var length := Vector2(dv.x, dv.z).length() + 0.1
+		var pitch := atan2(-(b.y - a.y), length)
+		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+		c.add_box_xf("via", Transform3D(basis * Basis.from_scale(Vector3(hw * 2.0 + 1.6, 1.3, length)), mid + Vector3(0, -0.66, 0)))
+		c.add_box_xf("via_dark", Transform3D(basis * Basis.from_scale(Vector3(hw * 2.0 + 1.0, 0.2, length)), mid + Vector3(0, -1.35, 0)))
+	# Piers every ~12 m, two per bent, never on the road below
+	var i := i0 + 3
+	while i <= i1 - 3:
+		var tg := tangent(s, i, false)
+		var l := left_of(tg)
+		for side: float in [-1.0, 1.0]:
+			var p := s[i] + l * side * (hw - 1.2)
+			var clear := true
+			for k in range(0, ls.size(), 2):
+				if Vector2(ls[k].x - p.x, ls[k].z - p.z).length() < lhw + 2.5:
+					clear = false
+					break
+			if not clear:
+				continue
+			var g: float = t.height(p.x, p.z)
+			var top := s[i].y - 1.3
+			if top - g < 1.0:
+				continue
+			c.add_box("via", Vector3(p.x, (top + g) * 0.5 - 0.5, p.z), Vector3(1.5, top - g + 1.0, 1.5))
+			c.collide(Vector3(p.x, g + 1.0, p.z), Vector3(1.6, 2.0, 1.6))
+		i += 6
 
 
 static func _expressway_dressing(c, s: PackedVector3Array, hw: float, gaps: Array, gantry: int) -> int:

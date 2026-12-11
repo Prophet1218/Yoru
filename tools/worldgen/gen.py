@@ -227,8 +227,9 @@ def load_design():
         t = ROAD_TYPES.get(r.get("type", "parti"), ROAD_TYPES["parti"])
         pts = [tuple(map(float, p)) for p in r["pts"]]
         if len(pts) >= 2:
-            roads.append(dict(name=r.get("name") or f"{r.get('type', 'ut')}_{i}", pts=pts, **t))
-    return dict(h=h, x0=float(d["x0"]), z0=float(d["z0"]), step=float(d["step"]), roads=roads)
+            roads.append(dict(name=r.get("name") or f"{r.get('type', 'ut')}_{i}", pts=pts, idx=i, **t))
+    return dict(h=h, x0=float(d["x0"]), z0=float(d["z0"]), step=float(d["step"]), roads=roads,
+                crossings=d.get("crossings", []))
 
 
 def sample_grid(G, gx0, gz0, gstep, x, z):
@@ -264,6 +265,86 @@ def resolve_roads(defs):
         r["sp"] = catmull(pts, False, 2.0)
         done.append(r)
     return done
+
+
+CLEARANCE = 7.5
+
+
+def bridges(roads, overrides):
+    """Where two roads (or one road with itself) cross away from their ends, one goes over
+    the other on a bridge: heights are pushed apart to CLEARANCE and the deck span recorded."""
+    from scipy.spatial import cKDTree
+    for r in roads:
+        r["bridges"] = []
+    pts = []; owner = []
+    for ri, r in enumerate(roads):
+        n = len(r["s"])
+        for i in range(n):
+            pts.append((r["s"][i, 0], r["s"][i, 2])); owner.append((ri, i))
+    tree = cKDTree(np.array(pts))
+    pairs = tree.query_pairs(2.6)
+    cand = []
+    for a, b in pairs:
+        ra, ia = owner[a]; rb, ib = owner[b]
+        if ra == rb and abs(ia - ib) < 60:
+            continue
+        na, nb = len(roads[ra]["s"]), len(roads[rb]["s"])
+        if min(ia, na - 1 - ia) < 15 or min(ib, nb - 1 - ib) < 15:
+            continue  # a junction, not a crossing
+        cand.append((np.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]), ra, ia, rb, ib))
+    cand.sort()
+    found = []
+    for c in cand:
+        p = roads[c[1]]["s"][c[2]]
+        if any(np.hypot(p[0] - q[0], p[2] - q[2]) < 60 for q in found_pts(found, roads)):
+            continue
+        found.append(c)
+    for _, ra, ia, rb, ib in found:
+        A, B = roads[ra], roads[rb]
+        ya, yb = A["s"][ia, 1], B["s"][ib, 1]
+        px, pz = A["s"][ia, 0], A["s"][ia, 2]
+        over = None
+        for o in overrides:
+            if np.hypot(float(o["x"]) - px, float(o["z"]) - pz) < 35:
+                if A.get("idx") == o.get("over"):
+                    over = "a"
+                elif B.get("idx") == o.get("over"):
+                    over = "b"
+        if over is None:
+            over = "a" if (ya > yb + 0.5 or (abs(ya - yb) <= 0.5 and A["width"] >= B["width"])) else "b"
+        (U, iu, L, il) = (A, ia, B, ib) if over == "a" else (B, ib, A, ia)
+        tu = tangent2(U["s"], iu); tl = tangent2(L["s"], il)
+        sin = max(abs(tu[0] * tl[1] - tu[1] * tl[0]), 0.4)
+        half = (L["width"] * 0.5 + 9.0) / sin
+        dy = U["s"][iu, 1] - L["s"][il, 1]
+        need = max(CLEARANCE - dy, 0.0)
+        down = min(need * 0.35, max(L["s"][il, 1] - 1.0, 0.0))
+        up = need - down
+        bump(U, iu, up, half)
+        bump(L, il, -down, L["width"] * 0.5 + 6.0)
+        span = int(np.ceil(half / 2.0))
+        U["bridges"].append((max(iu - span, 0), min(iu + span, len(U["s"]) - 1), roads.index(L)))
+        print(f"  híd: {U['name']} a {L['name']} fölött ({px:.0f},{pz:.0f}) emelés {up:.1f} m, bevágás {down:.1f} m, fesztáv {half * 2:.0f} m")
+
+
+def found_pts(found, roads):
+    return [roads[c[1]]["s"][c[2]] for c in found]
+
+
+def tangent2(s, i):
+    a = s[max(i - 3, 0)]; b = s[min(i + 3, len(s) - 1)]
+    t = np.array([b[0] - a[0], b[2] - a[2]]); return t / (np.linalg.norm(t) + 1e-9)
+
+
+def bump(r, i, amount, plateau):
+    """Raise (or lower) a road around sample i with smooth ramps within its grade limit."""
+    if abs(amount) < 0.01:
+        return
+    ramp = max(30.0, math.pi / 2 * abs(amount) / (0.7 * r["glim"]))
+    n = len(r["s"])
+    d = np.abs(np.arange(n) - i) * 2.0
+    w = np.where(d <= plateau, 1.0, np.where(d < plateau + ramp, 0.5 * (1 + np.cos(np.pi * (d - plateau) / ramp)), 0.0))
+    r["s"][:, 1] = r["s"][:, 1] + amount * w
 
 
 def export_design(path):
@@ -337,6 +418,7 @@ def main(preview=None):
             if best:
                 fixed[end] = best[1]
         g = (0.11 if r["mode"] == 0 else 0.07) * 2.0
+        r["glim"] = g / 2.0
         for _ in range(3):
             for i, v in fixed.items():
                 y[i] = v
@@ -351,13 +433,16 @@ def main(preview=None):
         y = np.where(zf * 3 < 1, y, np.maximum(y, 1.2))
         r["s"] = np.column_stack([s[:, 0], y, s[:, 1]])
         roads.append(r)
-    # Stamp roads into the terrain
+    bridges(roads, design["crossings"] if design else [])
+    # Stamp roads into the terrain (bridge decks are left out: the ground follows the road below)
     road_h = np.full(Hf.shape, np.nan); road_w = np.zeros(Hf.shape)
     mask = np.ones(Hf.shape, bool)
     for r in roads:
         s = r["s"]
         ix = np.round((s[:, 0] - X0) / STEP).astype(int); iz = np.round((s[:, 2] - Z0) / STEP).astype(int)
         ok = (ix >= 0) & (ix < NX) & (iz >= 0) & (iz < NZ)
+        for b in r["bridges"]:
+            ok[b[0]:b[1] + 1] = False
         mask[iz[ok], ix[ok]] = False
         road_h[iz[ok], ix[ok]] = s[ok, 1]
         road_w[iz[ok], ix[ok]] = r["width"] * 0.5
@@ -385,8 +470,11 @@ def main(preview=None):
     for r in roads:
         s = r["s"]
         info["roads"].append({"name": r["name"], "mode": r["mode"], "width": r["width"], "rails": r["rails"],
-                              "lamps": r["lamps"], "pts": [round(float(v), 2) for v in s.flatten()]})
+                              "lamps": r["lamps"], "pts": [round(float(v), 2) for v in s.flatten()],
+                              "bridges": [[int(b[0]), int(b[1]), int(b[2])] for b in r["bridges"]]})
         under = bilinear(H.astype(float), s[:, 0], s[:, 2])
+        for b in r["bridges"]:
+            under[b[0]:b[1] + 1] = -1e9
         grade = np.abs(np.diff(s[:, 1])) / 2.0
         print(f"{r['name']:12s} len {len(s)*2:6.0f} m  y {s[:,1].min():6.1f}..{s[:,1].max():6.1f}  max grade {grade.max():.3f}  min terr-under {np.min(s[:,1]-under):.2f}  sea pts {(bilinear(Hf,s[:,0],s[:,2])<0).sum()}")
     json.dump(info, open("world/world.json", "w"), separators=(",", ":"))

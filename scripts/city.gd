@@ -482,7 +482,7 @@ func nearest_road(p: Vector3) -> Array:
 
 
 ## Ground height for the car's suspension: sidewalks, bumps, ramps, waves.
-func height_at(x: float, z: float) -> float:
+func height_at(x: float, z: float, ref: float = NAN) -> float:
 	var h := 0.0
 	var p := Vector2(x, z)
 	for f in features:
@@ -503,7 +503,7 @@ func height_at(x: float, z: float) -> float:
 			_:
 				h = maxf(h, fh * 0.5 * (1.0 - cos(TAU * float(f["n"]) * t)))
 	if not ZONE.has_point(p):
-		return h + base_height_at(x, z)
+		return h + base_height_at(x, z, ref)
 	if h > 0.0:
 		return h
 	var cx := int(floor(x / 20.0))
@@ -531,21 +531,24 @@ func height_at(x: float, z: float) -> float:
 
 
 ## Smooth ground the car rides on outside the flat zone: island roads, else terrain.
-func base_height_at(x: float, z: float) -> float:
+## `ref` is the car's current height: where roads cross on a bridge it picks the level
+## closest to it (on the deck stays on the deck, under it stays under).
+func base_height_at(x: float, z: float, ref: float = NAN) -> float:
 	if terrain == null or ZONE.has_point(Vector2(x, z)):
 		return 0.0
-	var rh := road_height(x, z, 0.8)
+	var rh := road_height(x, z, 0.8, ref)
 	if not is_nan(rh):
 		return rh
 	return terrain.height(x, z)
 
 
 ## Height of the road surface at (x, z), NAN when not on a road.
-func road_height(x: float, z: float, margin: float) -> float:
+func road_height(x: float, z: float, margin: float, ref: float = NAN) -> float:
 	var cx := int(floor(x / 20.0))
 	var cz := int(floor(z / 20.0))
-	var wsum := 0.0
-	var hsum := 0.0
+	var near: Array[Vector4] = []
+	var pick := NAN
+	var best := INF
 	for ix in range(cx - 1, cx + 2):
 		for iz in range(cz - 1, cz + 2):
 			var key := Vector2i(ix, iz)
@@ -555,11 +558,21 @@ func road_height(x: float, z: float, margin: float) -> float:
 				var d2 := (s.x - x) * (s.x - x) + (s.y - z) * (s.y - z)
 				var r := s.z + margin
 				if d2 < r * r:
-					var w := 1.0 / (d2 + 1.0)
-					wsum += w
-					hsum += w * s.w
-	if wsum <= 0.0:
+					near.append(s)
+					var score := d2 if is_nan(ref) else absf(s.w - ref)
+					if score < best:
+						best = score
+						pick = s.w
+	if near.is_empty():
 		return NAN
+	var wsum := 0.0
+	var hsum := 0.0
+	for s in near:
+		if absf(s.w - pick) > 2.5:
+			continue
+		var w := 1.0 / ((s.x - x) * (s.x - x) + (s.y - z) * (s.y - z) + 1.0)
+		wsum += w
+		hsum += w * s.w
 	return hsum / wsum
 
 

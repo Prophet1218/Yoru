@@ -164,7 +164,7 @@ func _ready() -> void:
 func reset_to(pos: Vector3, new_heading: float) -> void:
 	heading = new_heading
 	drift_amount = 0.0
-	base_y = base_func.call(pos.x, pos.z) if base_func.is_valid() else 0.0
+	base_y = base_func.call(pos.x, pos.z, pos.y) if base_func.is_valid() else 0.0
 	global_position = Vector3(pos.x, base_y, pos.z)
 	rotation = Vector3(0.0, heading, 0.0)
 	vel2 = Vector2.ZERO
@@ -290,8 +290,8 @@ func _sample_ground(delta: float) -> void:
 	var rate := (1.5 + speed * 1.2) * delta
 	var new_base := base_y
 	if base_func.is_valid():
-		var bf: float = base_func.call(global_position.x + fwd.x * 1.3, global_position.z + fwd.z * 1.3)
-		var br: float = base_func.call(global_position.x - fwd.x * 1.37, global_position.z - fwd.z * 1.37)
+		var bf: float = base_func.call(global_position.x + fwd.x * 1.3, global_position.z + fwd.z * 1.3, base_y)
+		var br: float = base_func.call(global_position.x - fwd.x * 1.37, global_position.z - fwd.z * 1.37, base_y)
 		new_base = (bf + br) * 0.5
 		# Gravity along the slope: climbing slows the car, descending speeds it up.
 		var grade := clampf((bf - br) / 2.67, -0.4, 0.4)
@@ -303,7 +303,7 @@ func _sample_ground(delta: float) -> void:
 		var p := global_position + right * w.x - fwd * w.y
 		var g := 0.0
 		if height_func.is_valid():
-			g = height_func.call(p.x, p.z)
+			g = height_func.call(p.x, p.z, base_y)
 		g -= base_y
 		_ground[i] = g
 		_ground_s[i] = move_toward(_ground_s[i] - shift, g, rate)

@@ -44,9 +44,12 @@ func load_world() -> bool:
 		pts.resize(flat.size() / 3)
 		for i in pts.size():
 			pts[i] = Vector3(float(flat[i * 3]), float(flat[i * 3 + 1]), float(flat[i * 3 + 2]))
+		var br: Array = []
+		for b in r.get("bridges", []):
+			br.append([int(b[0]), int(b[1]), int(b[2])])
 		roads.append({
 			"name": str(r["name"]), "mode": int(r["mode"]), "width": float(r["width"]),
-			"rails": str(r["rails"]), "lamps": str(r["lamps"]), "s": pts,
+			"rails": str(r["rails"]), "lamps": str(r["lamps"]), "s": pts, "bridges": br,
 		})
 	return true
 
