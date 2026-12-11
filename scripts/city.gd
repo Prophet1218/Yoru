@@ -892,10 +892,10 @@ func _frontage_all() -> void:
 func _frontage(e: Dictionary, side: float) -> void:
 	var s: PackedVector3Array = e["s"]
 	var length: float = e["len"]
-	var pos := NODE_R + 3.0
-	while pos < length - NODE_R - 6.0:
-		var w := _rng.randf_range(10.0, 22.0)
-		var d := _rng.randf_range(12.0, 24.0)
+	var pos := NODE_R + 1.0
+	while pos < length - NODE_R - 4.0:
+		var w := _rng.randf_range(9.0, 20.0)
+		var d := _rng.randf_range(14.0, 30.0)
 		var idx := clampi(int((pos + w * 0.5) / 2.0), 1, s.size() - 2)
 		var t := Districts.tangent(s, idx, false)
 		var l := Vector3(t.z, 0, -t.x) * side
@@ -909,9 +909,9 @@ func _frontage(e: Dictionary, side: float) -> void:
 				_occupy(o, w, d)
 				placed = true
 				break
-			d *= 0.75
-			w *= 0.85
-		pos += (w + _rng.randf_range(0.8, 3.0)) if placed else 4.0
+			d *= 0.7
+			w *= 0.8
+		pos += (w + _rng.randf_range(0.4, 1.6)) if placed else 3.0
 
 
 ## Interior of each cell: parks, shrines, parking lots, yokocho, towers.
@@ -924,32 +924,41 @@ func _fillers() -> void:
 			var d: Vector3 = nodes[_node_index[Vector2i(i + 1, j + 1)]]
 			var ctr := (a + b + c + d) * 0.25
 			var dirv := (b - a).normalized()
-			var o := Transform3D(Basis(Vector3.UP, atan2(dirv.x, dirv.z) + PI * 0.5), ctr)
-			var r := _rng.randf()
-			var kind := "tower"
-			if r < 0.2:
-				kind = "park"
-			elif r < 0.32:
-				kind = "shrine"
-			elif r < 0.5:
-				kind = "lot"
-			elif r < 0.62:
-				kind = "yokocho"
-			for size: float in [30.0, 24.0, 18.0]:
-				if _footprint_free(o, size, size, WALK + 1.0):
-					match kind:
-						"park":
-							_park(o, size)
-						"shrine":
-							_shrine(o, size)
-						"lot":
-							_parking_lot(o, size)
-						"yokocho":
-							_yokocho(o, size)
-						_:
-							_building(o, size * 0.8, size * 0.8)
-					_occupy(o, size, size)
-					break
+			var basis := Basis(Vector3.UP, atan2(dirv.x, dirv.z) + PI * 0.5)
+			var special_done := false
+			for attempt in 14:
+				var off := Vector3(_rng.randf_range(-16.0, 16.0), 0, _rng.randf_range(-16.0, 16.0)) if attempt > 0 else Vector3.ZERO
+				var o := Transform3D(basis, ctr + off)
+				var r := _rng.randf()
+				var kind := "tower"
+				if not special_done:
+					if r < 0.22:
+						kind = "park"
+					elif r < 0.34:
+						kind = "shrine"
+					elif r < 0.5:
+						kind = "lot"
+					elif r < 0.62:
+						kind = "yokocho"
+				for size: float in [28.0, 22.0, 16.0, 12.0]:
+					if kind != "tower" and size < 16.0:
+						break
+					if _footprint_free(o, size, size, WALK + 0.8):
+						match kind:
+							"park":
+								_park(o, size)
+							"shrine":
+								_shrine(o, size)
+							"lot":
+								_parking_lot(o, size)
+							"yokocho":
+								_yokocho(o, size)
+							_:
+								_building(o, size * 0.85, size * 0.85)
+						if kind != "tower":
+							special_done = true
+						_occupy(o, size, size)
+						break
 
 
 func _street_trees() -> void:
