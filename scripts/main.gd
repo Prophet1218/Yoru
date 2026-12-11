@@ -246,8 +246,8 @@ func _process(delta: float) -> void:
 	if ahead.length() > 12.0:
 		ahead = ahead.normalized() * 12.0
 	_cam_target = _cam_target.lerp(p + ahead, 1.0 - exp(-5.0 * delta))
-	var size_target := lerpf(26.0, 36.0, clampf(car.speed / 50.0, 0.0, 1.0))
-	_cam_size = lerpf(_cam_size, size_target, 1.0 - exp(-1.5 * delta))
+	var size_target := lerpf(19.0, 31.0, clampf(car.speed / 45.0, 0.0, 1.0))
+	_cam_size = lerpf(_cam_size, size_target, 1.0 - exp(-2.2 * delta))
 	cam.fov = _fov_for(_cam_size)
 
 	var b := cam.global_transform.basis

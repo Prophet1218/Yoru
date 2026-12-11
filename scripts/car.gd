@@ -30,12 +30,15 @@ const IDLE_RPM := 900.0
 const REDLINE := 8000.0
 const MAX_STEER := 0.66
 const BRAKE_FORCE := 12000.0
-const AIR_DRAG := 0.42
+const AIR_DRAG := 0.3
 const ROLL_RESIST := 180.0
 const HANDBRAKE_GRIP := 0.38
-const STEER_ASSIST := 1.0
+const STEER_ASSIST := 0.65
 ## Body slip angle (rad) beyond which the car is gently turned back (no spin-outs)
-const MAX_SLIP := 0.95
+const MAX_SLIP := 1.25
+## Arcade power multiplier and drift helper
+const POWER := 1.6
+const DRIFT_HELP := 1.6
 const SUBSTEPS := 4
 # Suspension
 const SPRING_K := 38000.0
@@ -376,7 +379,7 @@ func _integrate(h: float) -> void:
 		rpm = maxf(wheel_rpm, launch)
 	rpm = clampf(rpm, IDLE_RPM, REDLINE + 150.0)
 
-	var torque := _torque(rpm) * throttle_effective * (0.72 + 0.28 * boost)
+	var torque := _torque(rpm) * throttle_effective * (0.72 + 0.28 * boost) * POWER
 	if rpm >= REDLINE or _shift_timer > 0.0 or in_handbrake:
 		torque = 0.0
 	var drive := torque * ratio * EFFICIENCY / WHEEL_RADIUS
@@ -400,7 +403,7 @@ func _integrate(h: float) -> void:
 	# Lateral forces limited by the friction circle
 	var lat_cap_f := sqrt(maxf(cap_f * cap_f - fx_f * fx_f, 0.0))
 	# Rear keeps most of its side grip under power, so a drift can be held on the throttle
-	var lat_cap_r := maxf(sqrt(maxf(cap_r * cap_r - fx_r * fx_r, 0.0)), cap_r * 0.72)
+	var lat_cap_r := maxf(sqrt(maxf(cap_r * cap_r - fx_r * fx_r, 0.0)), cap_r * 0.66)
 	if in_handbrake:
 		lat_cap_r = cap_r * HANDBRAKE_GRIP
 	var fy_f := clampf(_tire(alpha_f) * cap_f, -lat_cap_f, lat_cap_f)
@@ -417,15 +420,18 @@ func _integrate(h: float) -> void:
 	vel2 += accel * h
 	var yaw_torque := (rel_f.y * f_front.x - rel_f.x * f_front.y) + (rel_r.y * f_rear.x - rel_r.x * f_rear.y)
 	yaw_rate += yaw_torque / INERTIA * h
-	yaw_rate -= yaw_rate * (0.6 + 1.4 * (1.0 - absf(in_steer))) * h
+	yaw_rate -= yaw_rate * 0.5 * h
 	# Spin-out guard: past MAX_SLIP the car is turned back towards its direction of travel
 	var v_long2 := vel2.dot(fwd)
 	if spd > 4.0 and v_long2 > 0.0:
 		var bs := atan2(vel2.dot(right), v_long2)
 		var excess := absf(bs) - MAX_SLIP
 		if excess > 0.0:
-			yaw_rate -= signf(bs) * excess * 9.0 * h * 10.0
-			yaw_rate *= 1.0 - minf(excess * 6.0 * h, 0.5)
+			yaw_rate -= signf(bs) * excess * 40.0 * h
+			yaw_rate *= 1.0 - minf(excess * 3.0 * h, 0.5)
+		elif absf(bs) > 0.2 and throttle_effective > 0.3 and not in_handbrake:
+			# Drift helper: throttle holds/extends the slide angle
+			yaw_rate += signf(bs) * DRIFT_HELP * throttle_effective * h * clampf(spd / 15.0, 0.0, 1.0)
 	heading += yaw_rate * h
 
 	var k := 1.0 - exp(-8.0 * h)
