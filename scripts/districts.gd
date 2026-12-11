@@ -863,8 +863,8 @@ static func _island_roads(c) -> void:
 		var hw := width * 0.5
 		var mode: int = r["mode"]
 		# The road stops at the edge of the road it joins; a flared mouth fills the corner
-		var a := 0
-		var b := s.size() - 1
+		var ia := 0
+		var ib := s.size() - 1
 		for end in 2:
 			var key := "%d:%d" % [ri, end]
 			if not hosts.has(key):
@@ -873,12 +873,12 @@ static func _island_roads(c) -> void:
 			var hhw: float = hosts[key][1]
 			var i := _trim_end(s, end == 0, hs, hhw)
 			if end == 0:
-				a = i
+				ia = i
 			else:
-				b = i
+				ib = i
 			_mouth(c, s, i, end == 0, hs, hhw, hw)
-		if b - a >= 1:
-			ribbon(c, s.slice(a, b + 1), width, mode, false, 0.03)
+		if ib - ia >= 1:
+			ribbon(c, s.slice(ia, ib + 1), width, mode, false, 0.03)
 		var gaps := []
 		for j in joints:
 			if j[1] == ri:
