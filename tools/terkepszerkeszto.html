@@ -349,7 +349,10 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'Delete' || e.key === 'Backspace') deletePoint();
 });
 function exportText(){ return JSON.stringify(toJSON()); }
-document.getElementById('export').addEventListener('click', () => {
+let dl = null;
+try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dl = d; }).catch(() => {}); } catch (e) {}
+document.getElementById('export').addEventListener('click', async () => {
+  if (dl){ try { await dl.save({filename:'yoru_map.json', data:exportText()}); say('Elmentve: yoru_map.json (Letöltések mappa).'); } catch (e) { say('A mentés elmaradt. Próbáld újra, vagy használd a Másolás gombot.'); } return; }
   try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([exportText()], {type:'application/json'})); a.download = 'yoru_map.json'; document.body.appendChild(a); a.click(); a.remove();
     say('Elmentve: yoru_map.json (Letöltések mappa). Ha nem jelent meg, használd a Másolás gombot.'); } catch (e) { say('A mentés itt nem sikerült, használd a Másolás gombot.'); }
 });
