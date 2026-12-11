@@ -68,7 +68,10 @@ func _draw() -> void:
 			continue
 		ctr /= pts.size()
 		for k in pts.size():
-			draw_colored_polygon(PackedVector2Array([ctr, pts[k], pts[(k + 1) % pts.size()]]), Color(0.32, 0.32, 0.37))
+			var p1 := pts[k]
+			var p2 := pts[(k + 1) % pts.size()]
+			if absf((p1 - ctr).cross(p2 - ctr)) > 0.05:
+				draw_colored_polygon(PackedVector2Array([ctr, p1, p2]), Color(0.32, 0.32, 0.37))
 	for r in rects:
 		var c: Vector2 = r[0]
 		var sz: Vector2 = r[1]
