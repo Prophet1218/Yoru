@@ -1,0 +1,75 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.5.1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Godot + export templates
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          wget -q "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          wget -q "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q "Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$HOME/godot"
+          tdir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$tdir"
+          unzip -q "Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          mv templates/* "$tdir/"
+          rm -rf templates *.zip *.tpz
+          mkdir -p "$HOME/.config/godot"
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$sdk" "$JAVA_HOME" > "$HOME/.config/godot/editor_settings-4.5.tres"
+          cat "$HOME/.config/godot/editor_settings-4.5.tres"
+
+      - name: Import project
+        run: timeout 300 "$HOME/godot" --headless --path . --import 2>&1 | tee import.log || true
+
+      - name: Smoke test (script errors fail the build)
+        run: |
+          timeout 90 "$HOME/godot" --headless --path . --quit-after 300 2>&1 | tee run.log || true
+          if grep -nE "SCRIPT ERROR|Parse Error|Failed to load script|Compile Error" import.log run.log; then
+            echo "::error::Script errors found"
+            exit 1
+          fi
+
+      - name: Export APK
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/ci/yoru.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: yoru
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: yoru1234
+        run: |
+          mkdir -p build
+          "$HOME/godot" --headless --path . --export-release "Android" build/Yoru.apk 2>&1 | tee export.log
+          test -f build/Yoru.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -oP 'config/version="\K[^"]+' project.godot)
+          cp build/Yoru.apk "build/Yoru-${VERSION}.apk"
+          gh release view "v${VERSION}" >/dev/null 2>&1 || gh release create "v${VERSION}" --title "Yoru ${VERSION}" --notes "Automatikus build a main ágról."
+          gh release upload "v${VERSION}" "build/Yoru-${VERSION}.apk" --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Yoru-apk
+          path: build/Yoru.apk

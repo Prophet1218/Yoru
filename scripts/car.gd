@@ -1,0 +1,341 @@
+extends CharacterBody3D
+## Top-down rear-wheel-drive car physics with a simplified Pacejka tyre model,
+## weight transfer, friction circle, wheelspin and handbrake. The car moves on
+## the XZ plane; forward is -Z (heading = rotation.y).
+
+signal crashed(impact: float)
+
+const CarModel := preload("res://scripts/car_model.gd")
+const Fx := preload("res://scripts/fx.gd")
+
+const MASS := 1240.0
+const INERTIA := 1850.0
+const CG_FRONT := 1.25
+const CG_REAR := 1.35
+const CG_HEIGHT := 0.48
+const GRAVITY := 9.81
+const MU_FRONT := 1.18
+const MU_REAR := 1.08
+const TIRE_B := 11.0
+const TIRE_C := 1.45
+const WHEEL_RADIUS := 0.32
+const GEARS := [3.25, 2.10, 1.52, 1.18, 0.95, 0.80]
+const REVERSE_RATIO := 3.3
+const FINAL_DRIVE := 4.1
+const EFFICIENCY := 0.85
+const IDLE_RPM := 900.0
+const REDLINE := 7600.0
+const MAX_STEER := 0.66
+const BRAKE_FORCE := 12000.0
+const AIR_DRAG := 0.42
+const ROLL_RESIST := 180.0
+const HANDBRAKE_GRIP := 0.38
+const STEER_ASSIST := 0.8
+const SUBSTEPS := 4
+
+var skids: Node = null
+
+# Inputs (set by main.gd every physics frame)
+var in_throttle := 0.0
+var in_brake := 0.0
+var in_steer := 0.0 # -1 = left, +1 = right
+var in_handbrake := false
+
+# State
+var heading := 0.0
+var vel2 := Vector2.ZERO
+var yaw_rate := 0.0
+var steer_angle := 0.0
+var gear := 1 # 1..6, -1 = reverse
+var rpm := IDLE_RPM
+var speed := 0.0
+var body_slip := 0.0
+var throttle_effective := 0.0
+var braking := false
+var rear_slip := 0.0
+var front_slip := 0.0
+var wheelspin := false
+
+var _brake_input := 0.0
+var _long_accel := 0.0
+var _lat_accel := 0.0
+var _shift_timer := 0.0
+var _model: CarModel
+var _smoke: Array[CPUParticles3D] = []
+
+
+func _ready() -> void:
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	safe_margin = 0.02
+
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.74, 1.0, 4.40)
+	shape.shape = box
+	shape.position = Vector3(0, 0.6, 0)
+	add_child(shape)
+
+	_model = CarModel.new()
+	add_child(_model)
+	_model.build(Color(0.07, 0.2, 0.85))
+
+	var underglow := Fx.make_pool(Fx.scaled(Color(0.2, 0.85, 1.0), 0.6), Vector2(3.2, 6.0))
+	underglow.position.y = 0.14
+	add_child(underglow)
+	var beam := Fx.make_pool(Fx.scaled(Color(1.0, 0.9, 0.7), 0.4), Vector2(7.0, 16.0))
+	beam.position = Vector3(0, 0.14, -9.5)
+	add_child(beam)
+
+	var top_light := OmniLight3D.new()
+	top_light.light_color = Color(0.75, 0.8, 1.0)
+	top_light.light_energy = 0.8
+	top_light.omni_range = 7.0
+	top_light.position = Vector3(0, 3.5, 0)
+	add_child(top_light)
+
+	_smoke.append(_make_smoke(Vector3(-0.78, 0.25, 1.35)))
+	_smoke.append(_make_smoke(Vector3(0.78, 0.25, 1.35)))
+
+
+func reset_to(pos: Vector3, new_heading: float) -> void:
+	heading = new_heading
+	global_position = Vector3(pos.x, 0.0, pos.z)
+	rotation = Vector3(0.0, heading, 0.0)
+	vel2 = Vector2.ZERO
+	yaw_rate = 0.0
+	steer_angle = 0.0
+	gear = 1
+	rpm = IDLE_RPM
+	if skids:
+		for i in 4:
+			skids.mark(i, Vector3.ZERO, false)
+	reset_physics_interpolation()
+
+
+func rpm_fraction() -> float:
+	return clampf(rpm / REDLINE, 0.0, 1.0)
+
+
+func _physics_process(delta: float) -> void:
+	_update_controls(delta)
+	var h := delta / SUBSTEPS
+	for i in SUBSTEPS:
+		_integrate(h)
+
+	var before := vel2
+	velocity = Vector3(vel2.x, 0.0, vel2.y)
+	move_and_slide()
+	vel2 = Vector2(velocity.x, velocity.z)
+	position.y = 0.0
+	rotation = Vector3(0.0, heading, 0.0)
+	if get_slide_collision_count() > 0:
+		var impact := (before - vel2).length()
+		if impact > 1.0:
+			yaw_rate *= 0.7
+		if impact > 3.0:
+			crashed.emit(impact)
+	speed = vel2.length()
+	_update_effects(delta)
+
+
+func _update_controls(delta: float) -> void:
+	var fwd := Vector2(-sin(heading), -cos(heading))
+	var right := Vector2(cos(heading), -sin(heading))
+	var v_long := vel2.dot(fwd)
+	var v_lat := vel2.dot(right)
+	speed = vel2.length()
+	body_slip = atan2(v_lat, v_long) if (speed > 2.0 and v_long > 0.5) else 0.0
+
+	# Arcade gearbox: hold brake when stopped = reverse.
+	if gear > 0 and in_brake > 0.2 and in_throttle < 0.1 and v_long < 0.8:
+		gear = -1
+	elif gear < 0 and in_throttle > 0.2 and v_long > -0.8:
+		gear = 1
+	var throttle := in_throttle
+	var brake := in_brake
+	if gear < 0:
+		throttle = in_brake
+		brake = in_throttle
+	throttle_effective = throttle
+	_brake_input = brake
+	braking = brake > 0.05
+
+	# Automatic shifting
+	_shift_timer = maxf(_shift_timer - delta, 0.0)
+	if gear > 0 and _shift_timer <= 0.0:
+		if rpm > 7150.0 and gear < GEARS.size() and not wheelspin:
+			gear += 1
+			_shift_timer = 0.2
+		elif gear > 1 and rpm < 3200.0:
+			var lower: float = GEARS[gear - 2]
+			var current: float = GEARS[gear - 1]
+			if rpm * lower / current < 6800.0:
+				gear -= 1
+				_shift_timer = 0.15
+
+	# Steering: less lock at speed + automatic countersteer while sliding.
+	var speed_factor := lerpf(1.0, 0.36, clampf(speed / 45.0, 0.0, 1.0))
+	var target := -in_steer * MAX_STEER * speed_factor
+	if speed > 3.0 and v_long > 0.0:
+		target += clampf(-body_slip, -MAX_STEER, MAX_STEER) * STEER_ASSIST * (1.0 - absf(in_steer) * 0.5)
+	target = clampf(target, -MAX_STEER, MAX_STEER)
+	steer_angle = move_toward(steer_angle, target, 4.0 * delta)
+
+
+func _tire(alpha: float) -> float:
+	return sin(TIRE_C * atan(TIRE_B * alpha))
+
+
+func _torque(r: float) -> float:
+	if r < 3000.0:
+		return lerpf(210.0, 320.0, (r - IDLE_RPM) / (3000.0 - IDLE_RPM))
+	if r < 5600.0:
+		return lerpf(320.0, 395.0, (r - 3000.0) / 2600.0)
+	return lerpf(395.0, 300.0, (r - 5600.0) / (REDLINE - 5600.0))
+
+
+func _integrate(h: float) -> void:
+	var fwd := Vector2(-sin(heading), -cos(heading))
+	var right := Vector2(cos(heading), -sin(heading))
+	var sa := heading + steer_angle
+	var wf := Vector2(-sin(sa), -cos(sa))
+	var wr := Vector2(cos(sa), -sin(sa))
+
+	var wheelbase := CG_FRONT + CG_REAR
+	var fz_f := maxf(MASS * GRAVITY * CG_REAR / wheelbase - MASS * _long_accel * CG_HEIGHT / wheelbase, 800.0)
+	var fz_r := maxf(MASS * GRAVITY * CG_FRONT / wheelbase + MASS * _long_accel * CG_HEIGHT / wheelbase, 800.0)
+
+	# Contact point velocities (v + omega x r)
+	var rel_f := fwd * CG_FRONT
+	var rel_r := -fwd * CG_REAR
+	var vf := vel2 + Vector2(yaw_rate * rel_f.y, -yaw_rate * rel_f.x)
+	var vr := vel2 + Vector2(yaw_rate * rel_r.y, -yaw_rate * rel_r.x)
+	var vf_long := vf.dot(wf)
+	var vf_lat := vf.dot(wr)
+	var vr_long := vr.dot(fwd)
+	var vr_lat := vr.dot(right)
+	var alpha_f := atan2(vf_lat, maxf(absf(vf_long), 3.0))
+	var alpha_r := atan2(vr_lat, maxf(absf(vr_long), 3.0))
+
+	# Engine
+	var ratio: float = REVERSE_RATIO * FINAL_DRIVE
+	if gear > 0:
+		var g: float = GEARS[gear - 1]
+		ratio = g * FINAL_DRIVE
+	var wheel_rpm := absf(vr_long) / WHEEL_RADIUS * ratio * 60.0 / TAU
+	if wheelspin or in_handbrake:
+		var free_rpm := IDLE_RPM + throttle_effective * (REDLINE - IDLE_RPM)
+		rpm = move_toward(rpm, maxf(wheel_rpm, free_rpm), 9000.0 * h)
+	else:
+		var launch := IDLE_RPM + throttle_effective * 2600.0 * clampf(1.0 - speed / 7.0, 0.0, 1.0)
+		rpm = maxf(wheel_rpm, launch)
+	rpm = clampf(rpm, IDLE_RPM, REDLINE + 150.0)
+
+	var torque := _torque(rpm) * throttle_effective
+	if rpm >= REDLINE or _shift_timer > 0.0 or in_handbrake:
+		torque = 0.0
+	var drive := torque * ratio * EFFICIENCY / WHEEL_RADIUS
+	if gear < 0:
+		drive = -drive
+
+	var cap_f := MU_FRONT * fz_f
+	var cap_r := MU_REAR * fz_r
+	var fx_r := drive
+	wheelspin = false
+	if absf(drive) > cap_r * 0.92:
+		wheelspin = true
+		fx_r = signf(drive) * cap_r * 0.78
+
+	# Brakes
+	var fx_f := -clampf(vf_long * 1.5, -1.0, 1.0) * minf(_brake_input * BRAKE_FORCE * 0.62, cap_f)
+	fx_r += -clampf(vr_long * 1.5, -1.0, 1.0) * minf(_brake_input * BRAKE_FORCE * 0.38, cap_r)
+	if in_handbrake:
+		fx_r = -clampf(vr_long * 1.5, -1.0, 1.0) * cap_r * 0.7
+
+	# Lateral forces limited by the friction circle
+	var lat_cap_f := sqrt(maxf(cap_f * cap_f - fx_f * fx_f, 0.0))
+	var lat_cap_r := sqrt(maxf(cap_r * cap_r - fx_r * fx_r, 0.0))
+	if in_handbrake:
+		lat_cap_r = cap_r * HANDBRAKE_GRIP
+	var fy_f := clampf(_tire(alpha_f) * cap_f, -lat_cap_f, lat_cap_f)
+	var fy_r := clampf(_tire(alpha_r) * cap_r, -lat_cap_r, lat_cap_r)
+
+	var f_front := wf * fx_f - wr * fy_f
+	var f_rear := fwd * fx_r - right * fy_r
+	var spd := vel2.length()
+	var f_drag := -vel2 * spd * AIR_DRAG
+	if spd > 0.05:
+		f_drag -= vel2 / spd * minf(ROLL_RESIST, spd * 400.0)
+
+	var accel := (f_front + f_rear + f_drag) / MASS
+	vel2 += accel * h
+	var yaw_torque := (rel_f.y * f_front.x - rel_f.x * f_front.y) + (rel_r.y * f_rear.x - rel_r.x * f_rear.y)
+	yaw_rate += yaw_torque / INERTIA * h
+	yaw_rate -= yaw_rate * 0.6 * h
+	heading += yaw_rate * h
+
+	var k := 1.0 - exp(-8.0 * h)
+	_long_accel = lerpf(_long_accel, accel.dot(fwd), k)
+	_lat_accel = lerpf(_lat_accel, accel.dot(right), k)
+
+	rear_slip = clampf((absf(vr_lat) - 1.6) / 5.0, 0.0, 1.0)
+	if wheelspin:
+		rear_slip = maxf(rear_slip, 0.85)
+	if in_handbrake and spd > 3.0:
+		rear_slip = 1.0
+	front_slip = clampf((absf(vf_lat) - 2.5) / 6.0, 0.0, 1.0)
+
+
+func _update_effects(delta: float) -> void:
+	_model.set_steer(steer_angle)
+	_model.set_lean(clampf(_lat_accel * 0.007, -0.08, 0.08), clampf(_long_accel * 0.006, -0.05, 0.05), delta)
+	_model.set_brake(braking or in_handbrake)
+	var smoking := rear_slip > 0.35 and (speed > 2.0 or wheelspin)
+	for s in _smoke:
+		s.emitting = smoking
+	if skids:
+		var rear_on := rear_slip > 0.3 and speed > 1.0
+		var front_on := front_slip > 0.5
+		skids.mark(0, to_global(Vector3(-0.78, 0, 1.35)), rear_on)
+		skids.mark(1, to_global(Vector3(0.78, 0, 1.35)), rear_on)
+		skids.mark(2, to_global(Vector3(-0.78, 0, -1.25)), front_on)
+		skids.mark(3, to_global(Vector3(0.78, 0, -1.25)), front_on)
+
+
+func _make_smoke(pos: Vector3) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.position = pos
+	p.amount = 40
+	p.lifetime = 1.4
+	p.local_coords = false
+	p.emitting = false
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = Fx.radial_texture()
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	q.material = m
+	p.mesh = q
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 70.0
+	p.initial_velocity_min = 0.4
+	p.initial_velocity_max = 1.6
+	p.gravity = Vector3(0, 0.5, 0)
+	p.damping_min = 0.5
+	p.damping_max = 1.0
+	p.scale_amount_min = 1.6
+	p.scale_amount_max = 2.6
+	var curve := Curve.new()
+	curve.add_point(Vector2(0.0, 0.35))
+	curve.add_point(Vector2(1.0, 1.0))
+	p.scale_amount_curve = curve
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.85, 0.8, 0.95, 0.5))
+	grad.set_color(1, Color(0.6, 0.55, 0.75, 0.0))
+	p.color_ramp = grad
+	add_child(p)
+	return p

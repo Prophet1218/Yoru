@@ -1,0 +1,257 @@
+extends Node
+## Yoru – entry point. Sets up the low-resolution pixel render, the world,
+## the car, camera, HUD, touch controls and audio.
+
+const City := preload("res://scripts/city.gd")
+const Car := preload("res://scripts/car.gd")
+const Skids := preload("res://scripts/skids.gd")
+const Drift := preload("res://scripts/drift.gd")
+const Hud := preload("res://scripts/hud.gd")
+const Touch := preload("res://scripts/touch.gd")
+const EngineAudio := preload("res://scripts/engine_audio.gd")
+
+const PIXEL_SCALE := 2 # 3D is rendered at 1/PIXEL_SCALE resolution, then scaled up sharp
+const CAM_PITCH := -50.0
+const CAM_YAW := 30.0
+const SAVE_PATH := "user://yoru.cfg"
+
+var viewport: SubViewport
+var world: Node3D
+var city: City
+var car: Car
+var cam: Camera3D
+var drift: Drift
+var hud: Hud
+var touch: Touch
+var engine: EngineAudio
+
+var _cam_target := Vector3.ZERO
+var _shake := 0.0
+var _steer := 0.0
+var _best := 0
+
+
+func _ready() -> void:
+	_setup_input()
+	DisplayServer.screen_set_keep_on(true)
+
+	var container := SubViewportContainer.new()
+	container.stretch = true
+	container.stretch_shrink = PIXEL_SCALE
+	container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(container)
+	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	viewport = SubViewport.new()
+	viewport.msaa_3d = Viewport.MSAA_DISABLED
+	container.add_child(viewport)
+
+	world = Node3D.new()
+	viewport.add_child(world)
+	_setup_environment()
+
+	city = City.new()
+	world.add_child(city)
+	city.build()
+
+	var skids := Skids.new()
+	world.add_child(skids)
+
+	car = Car.new()
+	world.add_child(car)
+	car.skids = skids
+	car.reset_to(city.spawn_position, 0.0)
+	car.crashed.connect(_on_crash)
+
+	cam = Camera3D.new()
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = 28.0
+	cam.near = 1.0
+	cam.far = 500.0
+	cam.rotation_degrees = Vector3(CAM_PITCH, CAM_YAW, 0.0)
+	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	world.add_child(cam)
+	cam.current = true
+	_cam_target = car.global_position
+
+	drift = Drift.new()
+	add_child(drift)
+	engine = EngineAudio.new()
+	add_child(engine)
+
+	var ui := CanvasLayer.new()
+	add_child(ui)
+	hud = Hud.new()
+	ui.add_child(hud)
+	touch = Touch.new()
+	ui.add_child(touch)
+	touch.reset_pressed.connect(_reset_car)
+	drift.banked.connect(_on_banked)
+	drift.failed.connect(hud.show_failed)
+	_load_best()
+
+
+func _setup_environment() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.015, 0.012, 0.035)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.34, 0.30, 0.58)
+	env.ambient_light_energy = 0.85
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 6.0
+	env.glow_enabled = true
+	env.glow_intensity = 0.9
+	env.glow_strength = 1.1
+	env.glow_bloom = 0.02
+	env.glow_hdr_threshold = 0.95
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.set_glow_level(0, 1.0)
+	env.set_glow_level(1, 1.0)
+	env.set_glow_level(2, 0.8)
+	env.set_glow_level(3, 0.5)
+	env.set_glow_level(4, 0.3)
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.15
+	env.adjustment_contrast = 1.05
+	var we := WorldEnvironment.new()
+	we.environment = env
+	world.add_child(we)
+
+	var moon := DirectionalLight3D.new()
+	moon.light_color = Color(0.55, 0.62, 1.0)
+	moon.light_energy = 0.45
+	moon.shadow_enabled = true
+	moon.directional_shadow_max_distance = 140.0
+	moon.rotation_degrees = Vector3(-58.0, -35.0, 0.0)
+	world.add_child(moon)
+
+
+func _setup_input() -> void:
+	_action("throttle", [_key(KEY_W), _key(KEY_UP), _axis(JOY_AXIS_TRIGGER_RIGHT, 1.0), _btn(JOY_BUTTON_A)])
+	_action("brake", [_key(KEY_S), _key(KEY_DOWN), _axis(JOY_AXIS_TRIGGER_LEFT, 1.0), _btn(JOY_BUTTON_X)])
+	_action("steer_left", [_key(KEY_A), _key(KEY_LEFT), _axis(JOY_AXIS_LEFT_X, -1.0), _btn(JOY_BUTTON_DPAD_LEFT)])
+	_action("steer_right", [_key(KEY_D), _key(KEY_RIGHT), _axis(JOY_AXIS_LEFT_X, 1.0), _btn(JOY_BUTTON_DPAD_RIGHT)])
+	_action("handbrake", [_key(KEY_SPACE), _btn(JOY_BUTTON_B), _btn(JOY_BUTTON_RIGHT_SHOULDER)])
+	_action("reset_car", [_key(KEY_R), _btn(JOY_BUTTON_Y), _btn(JOY_BUTTON_BACK)])
+
+
+func _action(action_name: String, events: Array) -> void:
+	if not InputMap.has_action(action_name):
+		InputMap.add_action(action_name, 0.15)
+	for e in events:
+		InputMap.action_add_event(action_name, e)
+
+
+func _key(k: Key) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	return e
+
+
+func _btn(b: JoyButton) -> InputEventJoypadButton:
+	var e := InputEventJoypadButton.new()
+	e.button_index = b
+	return e
+
+
+func _axis(a: JoyAxis, v: float) -> InputEventJoypadMotion:
+	var e := InputEventJoypadMotion.new()
+	e.axis = a
+	e.axis_value = v
+	return e
+
+
+func _physics_process(delta: float) -> void:
+	var raw := Input.get_axis("steer_left", "steer_right")
+	if touch.visible and touch.steer != 0.0:
+		raw = touch.steer
+	var rate := 7.0 if absf(raw) > absf(_steer) else 9.0
+	_steer = move_toward(_steer, raw, rate * delta)
+	car.in_steer = _steer
+	car.in_throttle = maxf(Input.get_action_strength("throttle"), touch.gas)
+	car.in_brake = maxf(Input.get_action_strength("brake"), touch.brake)
+	car.in_handbrake = Input.is_action_pressed("handbrake") or touch.handbrake
+	if Input.is_action_just_pressed("reset_car"):
+		_reset_car()
+	drift.update(delta, car)
+
+
+func _process(delta: float) -> void:
+	var p := car.get_global_transform_interpolated().origin
+	var ahead := Vector3(car.vel2.x, 0.0, car.vel2.y) * 0.32
+	if ahead.length() > 12.0:
+		ahead = ahead.normalized() * 12.0
+	_cam_target = _cam_target.lerp(p + ahead, 1.0 - exp(-5.0 * delta))
+	var size_target := lerpf(26.0, 36.0, clampf(car.speed / 50.0, 0.0, 1.0))
+	cam.size = lerpf(cam.size, size_target, 1.0 - exp(-1.5 * delta))
+
+	var b := cam.global_transform.basis
+	var pos := _cam_target + b.z * 150.0
+	if _shake > 0.0:
+		pos += (b.x * randf_range(-1.0, 1.0) + b.y * randf_range(-1.0, 1.0)) * _shake
+		_shake = maxf(_shake - delta * 1.5, 0.0)
+	# Snap the camera to whole pixels so the pixel art doesn't shimmer.
+	var texel := cam.size / maxf(float(viewport.size.y), 1.0)
+	var local := b.transposed() * pos
+	local.x = roundf(local.x / texel) * texel
+	local.y = roundf(local.y / texel) * texel
+	cam.global_position = b * local
+
+	RenderingServer.global_shader_parameter_set("car_pos", p + Vector3(0.0, 0.8, 0.0))
+
+	engine.rpm = car.rpm
+	engine.throttle = car.throttle_effective
+	engine.screech = maxf(car.rear_slip, car.front_slip * 0.6) * clampf(car.speed / 8.0, 0.0, 1.0)
+
+	touch.visible = Input.get_connected_joypads().is_empty()
+	hud.update_from(car, drift, maxi(_best, drift.total), delta)
+
+
+func _on_crash(impact: float) -> void:
+	_shake = minf(maxf(_shake, impact * 0.04), 0.6)
+	if impact > 5.0:
+		drift.fail()
+
+
+func _on_banked(points: int) -> void:
+	hud.show_banked(points)
+	if drift.total > _best:
+		_best = drift.total
+		_save_best()
+
+
+## Put the car back on the nearest road, pointing along it.
+func _reset_car() -> void:
+	var p := car.global_position
+	var P := City.PITCH
+	var ext := City.EXTENT
+	var rx := clampf(roundf(p.x / P) * P, 0.0, ext)
+	var rz := clampf(roundf(p.z / P) * P, 0.0, ext)
+	var pos: Vector3
+	var h: float
+	if absf(p.x - rx) < absf(p.z - rz):
+		pos = Vector3(rx, 0.0, clampf(p.z, 0.0, ext))
+		h = 0.0 if cos(car.heading) >= 0.0 else PI
+	else:
+		pos = Vector3(clampf(p.x, 0.0, ext), 0.0, rz)
+		h = PI * 0.5 if sin(car.heading) >= 0.0 else -PI * 0.5
+	drift.fail()
+	car.reset_to(pos, h)
+
+
+func _load_best() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) == OK:
+		_best = int(cfg.get_value("score", "best", 0))
+
+
+func _save_best() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("score", "best", _best)
+	cfg.save(SAVE_PATH)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and touch:
+		touch.release_all()

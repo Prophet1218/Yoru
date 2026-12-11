@@ -1,0 +1,55 @@
+# Yoru 夜 – 1.0.0
+
+Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
+Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
+
+## Mi van benne az 1.0.0-ban
+
+- Saját kitalált 90-es évekbeli JDM fastback kupé, hátsókerékhajtás
+- Fizika: Pacejka-szerű gumimodell, súlyátvitel, tapadási kör, kipörgés, kézifék, automata váltó, ellenkormányzás-segítő
+- Kb. 360×360 m-es neonos városrész: utcai lámpák, kanji/katakana neonfeliratok, villogó táblák, italautomaták, parkolók parkoló autókkal, kis szentély toriival
+- Az autó előtt álló épület kirajzolódó „lyukkal” átlátszóvá válik
+- Gumifüst, féknyomok, alsó neonvilágítás, fényszóró-fénykúp
+- Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
+- Valós idejű, szintetizált motorhang és gumicsikorgás
+- Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Irányítás
+
+| | Érintés | Kontroller | Billentyűzet |
+|---|---|---|---|
+| Kormány | ◀ ▶ | bal kar / D-pad | A D / ← → |
+| Gáz | GÁZ | RT / A | W / ↑ |
+| Fék / tolatás | FÉK (álló helyzetben tolat) | LT / X | S / ↓ |
+| Kézifék | KÉZIFÉK | B / RB | Space |
+| Vissza az útra | ÚJRA | Y / Back | R |
+
+Ha kontroller csatlakozik, az érintőgombok eltűnnek.
+
+## APK készítése (Windows)
+
+1. Töltsd le a **Godot 4.5+** standard (nem .NET) verzióját: godotengine.org
+2. Godot → **Import** → válaszd ki ezt a mappát (`project.godot`).
+3. **Editor → Manage Export Templates → Download and Install**.
+4. **Editor → Editor Settings → Export → Android**:
+   - Java SDK Path: `C:\Program Files\Android\Android Studio\jbr`
+   - Android SDK Path: `%LOCALAPPDATA%\Android\Sdk`
+5. **Project → Export → Add… → Android**:
+   - Version → Code: `1`, Name: `1.0.0`
+   - Package → Unique Name: pl. `com.prophet1218.yoru`
+6. **Export Project…** → `Yoru.apk` → telepítés a telefonra.
+
+PC-n F5-tel azonnal kipróbálható billentyűzettel vagy kontrollerrel.
+
+## Hangolás
+
+- Pixelméret: `scripts/main.gd` → `PIXEL_SCALE` (2 = finomabb, 3 = durvább pixelek)
+- Kamera szöge: `CAM_PITCH`, `CAM_YAW`
+- Autó: `scripts/car.gd` konstansai (tapadás `MU_FRONT/MU_REAR`, kézifék `HANDBRAKE_GRIP`, kormány-segítés `STEER_ASSIST`)
+
+## Automatikus APK (GitHub Actions)
+
+Minden `main`-re küldött commit után a GitHub lefordítja a játékot, és az APK
+a **Releases** oldalon jelenik meg (`Yoru-<verzió>.apk`). Az aláíró kulcs a
+`ci/yoru.keystore` (személyes használatra, így minden build frissítésként
+települ a korábbira).
