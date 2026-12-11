@@ -16,6 +16,7 @@ var speed := 0.0
 var screech := 0.0
 var wind_amb := 0.0
 var rain_amb := 0.0
+var train_amb := 0.0
 
 var _pb: AudioStreamGeneratorPlayback
 var _pipe := PackedFloat32Array()
@@ -46,6 +47,8 @@ var _wind_lp2 := 0.0
 var _rain_lp := 0.0
 var _thunder_lp := 0.0
 var _thunder_lp2 := 0.0
+var _train_lp := 0.0
+var _train_ph := 0.0
 
 # one-shot envelopes
 var _bov := 0.0
@@ -129,6 +132,8 @@ func _process(delta: float) -> void:
 	var bov_decay := exp(-1.0 / (0.16 * RATE))
 	var pop_decay := exp(-1.0 / (0.018 * RATE))
 	var thunder_decay := exp(-1.0 / (1.6 * RATE))
+	var train_amp := train_amb * train_amb * 0.5
+	var train_inc := 2.2 / RATE
 	var overrun := 1.0 if (load < 0.05 and _rpm_s > 2600.0) else 0.0
 
 	# local copies for speed
@@ -155,6 +160,8 @@ func _process(delta: float) -> void:
 	var bov := _bov
 	var pop := _pop
 	var thun := _thunder
+	var trl := _train_lp
+	var trp := _train_ph
 
 	for i in n:
 		# --- combustion pulses
@@ -225,6 +232,13 @@ func _process(delta: float) -> void:
 			tlp2 += (tlp - tlp2) * 0.01
 			out += tlp2 * thun * 9.0
 			thun *= thunder_decay
+		if train_amp > 0.001:
+			trl += (wn - trl) * 0.03
+			trp += train_inc
+			if trp >= 1.0:
+				trp -= 1.0
+			var clack := 1.0 + 1.5 * maxf(0.0, 1.0 - fmod(trp * 4.0, 1.0) * 8.0)
+			out += trl * train_amp * clack * 2.0
 		# soft clip
 		out = out / (1.0 + absf(out))
 		_pb.push_frame(Vector2(out, out))
@@ -252,3 +266,5 @@ func _process(delta: float) -> void:
 	_bov = bov
 	_pop = pop
 	_thunder = thun
+	_train_lp = trl
+	_train_ph = trp

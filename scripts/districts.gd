@@ -1,0 +1,673 @@
+extends RefCounted
+## Builds everything around the city grid: the Wangan expressway loop, the
+## touge mountain road, connector roads, the drift plaza, the port with water,
+## cranes and a ship, the elevated railway, city walls with exits, forests,
+## hills and distant scenery. Uses the batching helpers of city.gd.
+
+const RoadShader := preload("res://shaders/road.gdshader")
+const WaterShader := preload("res://shaders/water.gdshader")
+
+const VIA_Z := 120.0 # elevated railway runs along this line
+const VIA_Y := 9.0 # rail level
+const PLAZA := Rect2(-170.0, 130.0, 130.0, 120.0)
+const SEAWALL_Z := 470.0
+const PIER := Rect2(-120.0, 438.0, 260.0, 102.0)
+
+const LOOP_PTS := [
+	Vector2(0, 425), Vector2(180, 428), Vector2(360, 425), Vector2(540, 418), Vector2(700, 405),
+	Vector2(745, 330), Vector2(750, 180), Vector2(745, 30), Vector2(700, -60), Vector2(560, -95),
+	Vector2(360, -100), Vector2(180, -98), Vector2(0, -95), Vector2(-160, -90), Vector2(-225, -20),
+	Vector2(-235, 180), Vector2(-228, 360), Vector2(-170, 418), Vector2(-80, 425),
+]
+const TOUGE_PTS := [
+	Vector2(367, 60), Vector2(430, 60), Vector2(470, 40), Vector2(520, 0), Vector2(580, -20),
+	Vector2(640, 10), Vector2(660, 60), Vector2(620, 95), Vector2(560, 90), Vector2(520, 120),
+	Vector2(540, 165), Vector2(610, 160), Vector2(680, 190), Vector2(690, 250), Vector2(640, 280),
+	Vector2(580, 250), Vector2(520, 250), Vector2(470, 280), Vector2(430, 300), Vector2(367, 300),
+]
+const GANTRY_TEXT := ["湾岸線 東京", "横浜 15km", "出口 1km", "首都高 C1", "大黒 PA", "羽田 空港", "峠 方面", "港 出口"]
+
+
+static func build(c) -> void:
+	_water(c)
+	var loop := _loop(c)
+	_touge(c)
+	_connectors(c, loop)
+	_plaza(c)
+	_port(c)
+	_walls(c)
+	_viaduct(c)
+	_scenery(c, loop)
+
+
+# ===========================================================================
+# Geometry helpers
+
+## Catmull-Rom spline through 2D points (x, z), resampled every `step` metres.
+static func spline(points: Array, closed: bool, step: float = 2.0) -> PackedVector3Array:
+	var dense := PackedVector3Array()
+	var n := points.size()
+	var segs := n if closed else n - 1
+	for i in segs:
+		var p0: Vector2 = points[(i - 1 + n) % n] if (closed or i > 0) else points[0]
+		var p1: Vector2 = points[i]
+		var p2: Vector2 = points[(i + 1) % n]
+		var p3: Vector2 = points[(i + 2) % n] if (closed or i + 2 < n) else points[n - 1]
+		for k in 24:
+			var t := k / 24.0
+			var t2 := t * t
+			var t3 := t2 * t
+			var q := 0.5 * ((2.0 * p1) + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3)
+			dense.append(Vector3(q.x, 0.0, q.y))
+	if not closed:
+		var last: Vector2 = points[n - 1]
+		dense.append(Vector3(last.x, 0.0, last.y))
+	var out := PackedVector3Array()
+	out.append(dense[0])
+	var acc := 0.0
+	for i in range(1, dense.size()):
+		var a := dense[i - 1]
+		var b := dense[i]
+		var seg := a.distance_to(b)
+		while acc + seg >= step and seg > 0.0001:
+			var t := (step - acc) / seg
+			a = a.lerp(b, t)
+			seg = a.distance_to(b)
+			out.append(a)
+			acc = 0.0
+		acc += seg
+	return out
+
+
+static func tangent(s: PackedVector3Array, i: int, closed: bool) -> Vector3:
+	var n := s.size()
+	var a := (i - 1 + n) % n if closed else maxi(i - 1, 0)
+	var b := (i + 1) % n if closed else mini(i + 1, n - 1)
+	var t := s[b] - s[a]
+	t.y = 0.0
+	return t.normalized()
+
+
+static func left_of(t: Vector3) -> Vector3:
+	return Vector3(t.z, 0.0, -t.x)
+
+
+static func ribbon(c, s: PackedVector3Array, width: float, mode: int, closed: bool, y: float) -> void:
+	var n := s.size()
+	var hw := width * 0.5
+	var lefts := PackedVector3Array()
+	var dist := PackedFloat32Array()
+	var d := 0.0
+	for i in n:
+		if i > 0:
+			d += s[i].distance_to(s[i - 1])
+		dist.append(d)
+		lefts.append(left_of(tangent(s, i, closed)))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var count := n if closed else n - 1
+	for i in count:
+		var j := (i + 1) % n
+		var v0 := dist[i]
+		var v1 := dist[j] if j > i else dist[i] + s[i].distance_to(s[j])
+		var a := s[i] + lefts[i] * hw + Vector3(0, y, 0)
+		var b := s[i] - lefts[i] * hw + Vector3(0, y, 0)
+		var a2 := s[j] + lefts[j] * hw + Vector3(0, y, 0)
+		var b2 := s[j] - lefts[j] * hw + Vector3(0, y, 0)
+		var verts := [[a, Vector2(0, v0)], [b, Vector2(1, v0)], [b2, Vector2(1, v1)], [a, Vector2(0, v0)], [b2, Vector2(1, v1)], [a2, Vector2(0, v1)]]
+		for v in verts:
+			st.set_normal(Vector3.UP)
+			st.set_uv(v[1])
+			st.add_vertex(v[0])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := ShaderMaterial.new()
+	m.shader = RoadShader
+	m.set_shader_parameter("mode", mode)
+	m.set_shader_parameter("width", width)
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	c.add_child(mi)
+	c.register_road(s, hw)
+
+
+static func edge(s: PackedVector3Array, i: int, closed: bool, side: float, off: float) -> Vector3:
+	return s[i] + left_of(tangent(s, i, closed)) * side * off
+
+
+## Guard rails ("rail") or concrete barriers ("barrier") along both road edges.
+static func barriers(c, s: PackedVector3Array, half_width: float, closed: bool, gaps: Array, key: String, every: int = 2) -> void:
+	var n := s.size()
+	for side: float in [-1.0, 1.0]:
+		var i := 0
+		var end := n if closed else n - 1
+		while i < end:
+			var j := (i + every) % n if closed else mini(i + every, n - 1)
+			if j == i:
+				break
+			var a := edge(s, i, closed, side, half_width + 0.6)
+			var b := edge(s, j, closed, side, half_width + 0.6)
+			var mid := (a + b) * 0.5
+			var skip := false
+			for g in gaps:
+				var gp: Vector2 = g[0]
+				if Vector2(mid.x, mid.z).distance_to(gp) < float(g[1]):
+					skip = true
+			if not skip:
+				var dv := b - a
+				var length := dv.length()
+				var yaw := atan2(dv.x, dv.z)
+				if key == "rail":
+					c.add_box("rail", mid + Vector3(0, 0.62, 0), Vector3(0.1, 0.32, length + 0.05), yaw)
+					c.add_box("pole", a + Vector3(0, 0.4, 0), Vector3(0.12, 0.8, 0.12))
+				else:
+					c.add_box("barrier", mid + Vector3(0, 0.45, 0), Vector3(0.5, 0.9, length + 0.05), yaw)
+				c.collide(mid + Vector3(0, 0.6, 0), Vector3(0.45, 1.2, length + 0.3), yaw)
+			i += every
+
+
+## The point where a connector coming from `from` meets the loop edge.
+static func gap_toward(s: PackedVector3Array, half_width: float, from: Vector2, to: Vector2) -> Array:
+	var best := 0
+	var bd := INF
+	for i in s.size():
+		var d := Vector2(s[i].x, s[i].z).distance_squared_to(to)
+		if d < bd:
+			bd = d
+			best = i
+	var e1 := edge(s, best, true, 1.0, half_width + 0.6)
+	var e2 := edge(s, best, true, -1.0, half_width + 0.6)
+	var p1 := Vector2(e1.x, e1.z)
+	var p2 := Vector2(e2.x, e2.z)
+	return [p1 if p1.distance_to(from) < p2.distance_to(from) else p2, 10.5]
+
+
+# ===========================================================================
+# Wangan expressway loop
+
+static func _loop(c) -> PackedVector3Array:
+	var s := spline(LOOP_PTS, true, 2.0)
+	ribbon(c, s, 24.0, 1, true, 0.016)
+	c.loop_samples = s
+	c.loop_width = 24.0
+	var n := s.size()
+	# Lamps every 40 m, alternating sides
+	var k := 0
+	for i in range(0, n, 20):
+		var side := 1.0 if k % 2 == 0 else -1.0
+		var t := tangent(s, i, true)
+		var l := left_of(t) * side
+		var base := s[i] + l * 13.6
+		_tall_lamp(c, base, -l, "sodium", Color(1.0, 0.62, 0.28), 6.0, 22.0)
+		k += 1
+	# Overhead sign gantries
+	var g := 0
+	for i in range(60, n, 230):
+		var t := tangent(s, i, true)
+		var l := left_of(t)
+		var yaw_beam := atan2(l.x, l.z)
+		for side: float in [-1.0, 1.0]:
+			var p := s[i] + l * side * 13.4
+			c.add_box("pole", p + Vector3(0, 3.8, 0), Vector3(0.5, 7.6, 0.5))
+			c.collide(p + Vector3(0, 1.0, 0), Vector3(0.7, 2.0, 0.7))
+		c.add_box("pole", s[i] + Vector3(0, 7.5, 0), Vector3(0.4, 0.5, 27.5), yaw_beam)
+		var face_yaw := atan2(-t.x, -t.z)
+		for side: float in [-1.0, 1.0]:
+			var bp := s[i] + l * side * 6.0 + Vector3(0, 8.6, 0)
+			c.add_box("green_sign", bp, Vector3(9.0, 2.2, 0.2), face_yaw)
+			var txt: String = GANTRY_TEXT[g % GANTRY_TEXT.size()]
+			c.label(txt, bp - t * 0.15, face_yaw, Color(1, 1, 1), 0.016)
+			g += 1
+	return s
+
+
+static func _tall_lamp(c, base: Vector3, toward: Vector3, mat: String, col: Color, energy: float, rng_m: float) -> void:
+	var yaw := atan2(toward.x, toward.z)
+	c.add_box("pole", base + Vector3(0, 4.5, 0), Vector3(0.25, 9.0, 0.25))
+	c.add_box("pole", base + toward * 1.5 + Vector3(0, 8.9, 0), Vector3(0.14, 0.14, 3.0), yaw)
+	var head := base + toward * 3.0 + Vector3(0, 8.8, 0)
+	c.add_box(mat, head, Vector3(0.6, 0.16, 1.0), yaw)
+	c.spot(head + Vector3(0, -0.2, 0), col, energy, rng_m, 65.0)
+	c.collide(base + Vector3(0, 1.0, 0), Vector3(0.4, 2.0, 0.4))
+
+
+# ===========================================================================
+# Touge mountain road
+
+static func _touge(c) -> void:
+	var s := spline(TOUGE_PTS, false, 2.0)
+	ribbon(c, s, 9.0, 0, false, 0.015)
+	var n := s.size()
+	barriers(c, s, 4.5, false, [], "rail", 2)
+	# Delineator posts
+	for i in range(4, n - 4, 8):
+		for side: float in [-1.0, 1.0]:
+			var p := edge(s, i, false, side, 5.6)
+			c.add_box("vend2", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
+			c.add_box("reflector", p + Vector3(0, 0.95, 0), Vector3(0.14, 0.12, 0.14))
+	# Sparse warm lamps
+	var k := 0
+	for i in range(30, n - 30, 35):
+		var side := 1.0 if k % 2 == 0 else -1.0
+		var l := left_of(tangent(s, i, false)) * side
+		_tall_lamp(c, s[i] + l * 6.6, -l, "lamp", Color(1.0, 0.72, 0.4), 5.0, 18.0)
+		k += 1
+	# Chevron boards at the sharp bends
+	var last_sign := -100
+	for i in range(6, n - 6):
+		if i - last_sign < 18:
+			continue
+		var t1 := tangent(s, i - 5, false)
+		var t2 := tangent(s, i + 5, false)
+		if t1.angle_to(t2) < 0.75:
+			continue
+		var curv := s[i + 5] + s[i - 5] - s[i] * 2.0
+		curv.y = 0.0
+		if curv.length() < 0.01:
+			continue
+		var outward := -curv.normalized()
+		var p := s[i] + outward * 7.2
+		var yaw := atan2(-outward.x, -outward.z)
+		c.add_box("chev_board", p + Vector3(0, 1.4, 0), Vector3(3.4, 1.0, 0.12), yaw)
+		c.add_box("pole", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
+		var turning_left := left_of(tangent(s, i, false)).dot(-outward) > 0.0
+		c.label("<<<" if turning_left else ">>>", p + Vector3(0, 1.4, 0) - outward * 0.08, yaw, Color(1.0, 0.85, 0.1), 0.014)
+		last_sign = i
+	# Rocks along the road outside the rails
+	for r in 160:
+		var i := c._rng.randi_range(0, n - 1)
+		var side := -1.0 if c._rng.randf() < 0.5 else 1.0
+		var p := edge(s, i, false, side, c._rng.randf_range(7.5, 16.0))
+		if c.near_road(p.x, p.z, 2.5):
+			continue
+		var sz := c._rng.randf_range(1.2, 4.0)
+		c.add_box("rock", p + Vector3(0, sz * 0.35, 0), Vector3(sz, sz * 0.8, sz * c._rng.randf_range(0.7, 1.4)), c._rng.randf() * TAU)
+	# Lookout spot with vending machines at the first hairpin
+	var lp := Vector2(683, 58)
+	c.add_box("lot", Vector3(lp.x, 0.008, lp.y), Vector3(10, 0.016, 14))
+	c._vending(Vector3(lp.x + 3.0, 0.0, lp.y - 5.0), PI * 0.5)
+	c._vending(Vector3(lp.x + 3.0, 0.0, lp.y - 3.8), PI * 0.5)
+	c.label("峠 展望台", Vector3(lp.x + 4.5, 3.0, lp.y), PI * 0.5, Color(1.0, 0.8, 0.4), 0.012)
+
+
+# ===========================================================================
+# Connectors between areas
+
+static func _connectors(c, loop: PackedVector3Array) -> void:
+	var defs := [
+		[Vector2(60, 367), Vector2(60, 426), true],
+		[Vector2(300, 367), Vector2(300, 426), true],
+		[Vector2(180, -7), Vector2(180, -99), true],
+		[Vector2(-7, 180), Vector2(-40, 180), false],
+		[Vector2(-170, 180), Vector2(-233, 180), true],
+		[Vector2(0, 446), Vector2(0, 425), true],
+	]
+	var gaps := []
+	for d in defs:
+		var a: Vector2 = d[0]
+		var b: Vector2 = d[1]
+		var s := PackedVector3Array()
+		var length := a.distance_to(b)
+		var steps := int(ceil(length / 2.0))
+		for k in steps + 1:
+			var p := a.lerp(b, float(k) / steps)
+			s.append(Vector3(p.x, 0.0, p.y))
+		ribbon(c, s, 14.0, 2, false, 0.017)
+		if d[2]:
+			gaps.append(gap_toward(loop, 12.0, a, b))
+	barriers(c, loop, 12.0, true, gaps, "barrier", 2)
+
+
+# ===========================================================================
+# Drift plaza
+
+static func _plaza(c) -> void:
+	var r := PLAZA
+	var ctr := Vector3(r.position.x + r.size.x * 0.5, 0.0, r.position.y + r.size.y * 0.5)
+	c.add_box("plaza", ctr + Vector3(0, 0.006, 0), Vector3(r.size.x, 0.012, r.size.y))
+	# Painted circle + lines
+	var circle := ctr + Vector3(0, 0, 8)
+	for k in 72:
+		var a := TAU * k / 72.0
+		c.add_plane("mark", circle + Vector3(cos(a) * 20.0, 0.02, sin(a) * 20.0), Vector2(0.3, 1.2), -a)
+	for k in 6:
+		c.add_plane("mark", Vector3(r.position.x + 15.0 + k * 18.0, 0.02, r.position.y + 12.0), Vector2(8.0, 0.3))
+	# Tyre walls with openings on the connectors (z = 180)
+	var x0 := r.position.x
+	var x1 := r.position.x + r.size.x
+	var z0 := r.position.y
+	var z1 := r.position.y + r.size.y
+	_tyre_wall(c, Vector2(x0, z0), Vector2(x1, z0))
+	_tyre_wall(c, Vector2(x0, z1), Vector2(x1, z1))
+	_tyre_wall(c, Vector2(x0, z0), Vector2(x0, 172.0))
+	_tyre_wall(c, Vector2(x0, 188.0), Vector2(x0, z1))
+	_tyre_wall(c, Vector2(x1, z0), Vector2(x1, 172.0))
+	_tyre_wall(c, Vector2(x1, 188.0), Vector2(x1, z1))
+	# Light towers
+	for corner in [Vector3(x0 + 4, 0, z0 + 4), Vector3(x1 - 4, 0, z0 + 4), Vector3(x0 + 4, 0, z1 - 4), Vector3(x1 - 4, 0, z1 - 4)]:
+		var p: Vector3 = corner
+		c.add_box("pole", p + Vector3(0, 9.0, 0), Vector3(0.6, 18.0, 0.6))
+		c.add_box("lamp_cool", p + Vector3(0, 18.2, 0), Vector3(3.0, 0.6, 1.2))
+		var dir := (ctr - p) + Vector3(0, -30.0, 0)
+		c.spot(p + Vector3(0, 17.8, 0), Color(0.85, 0.9, 1.0), 9.0, 55.0, 50.0, dir)
+		c.collide(p + Vector3(0, 1.0, 0), Vector3(0.8, 2.0, 0.8))
+	# Big LED board + name
+	var bp := Vector3(ctr.x, 0.0, z0 - 3.0)
+	c.add_box("pole", bp + Vector3(-7.0, 3.5, 0), Vector3(0.4, 7.0, 0.4))
+	c.add_box("pole", bp + Vector3(7.0, 3.5, 0), Vector3(0.4, 7.0, 0.4))
+	c.add_box("sign_back", bp + Vector3(0, 9.5, 0), Vector3(17.0, 6.5, 0.3))
+	c.add_led(0, bp + Vector3(0, 9.5, 0.2), Vector2(16.0, 6.0), 0.0, Color(1.0, 0.2, 0.6), Color(0.1, 0.9, 1.0))
+	c.label("ドリフト広場", bp + Vector3(0, 5.3, 0.2), 0.0, Color(1.0, 0.85, 0.3), 0.022, true)
+	# Cones: slalom, circle, gates
+	var x := x0 + 20.0
+	while x < x1 - 15.0:
+		_cone(c, Vector3(x, 0.0, z0 + 22.0))
+		x += 9.0
+	for k in 14:
+		var a := TAU * k / 14.0
+		_cone(c, circle + Vector3(cos(a) * 9.0, 0.0, sin(a) * 9.0))
+	for k in 4:
+		_cone(c, Vector3(x1 - 25.0, 0.0, z1 - 30.0 + k * 3.0))
+		_cone(c, Vector3(x1 - 14.0, 0.0, z1 - 30.0 + k * 3.0))
+	# Spectators behind the walls
+	var sx := x0 + 6.0
+	while sx < x1 - 6.0:
+		if c._rng.randf() < 0.55:
+			c.spectators.append([Vector3(sx, 0.0, z1 + 2.5 + c._rng.randf() * 2.0), 0.0])
+		if c._rng.randf() < 0.35:
+			c.spectators.append([Vector3(sx, 0.0, z0 - 2.0 - c._rng.randf() * 2.0), PI])
+		sx += 2.2
+	c.walk_rings.append(Rect2(x0 - 4.0, z0 - 4.0, r.size.x + 8.0, r.size.y + 8.0))
+
+
+static func _tyre_wall(c, a: Vector2, b: Vector2) -> void:
+	var d := b - a
+	var length := d.length()
+	var yaw := atan2(d.x, d.y)
+	var steps := int(length / 1.1)
+	for k in steps:
+		var p := a.lerp(b, (k + 0.5) / steps)
+		c.add_box("tire", Vector3(p.x, 0.45, p.y), Vector3(0.9, 0.9, 0.9), yaw + (k % 2) * 0.4)
+	var mid := (a + b) * 0.5
+	c.collide(Vector3(mid.x, 0.6, mid.y), Vector3(1.0, 1.2, length), yaw)
+
+
+static func _cone(c, pos: Vector3) -> void:
+	var body := RigidBody3D.new()
+	body.collision_layer = 4
+	body.collision_mask = 1 | 2 | 4
+	body.mass = 2.5
+	body.position = pos + Vector3(0, 0.36, 0)
+	var cs := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.22
+	shape.height = 0.7
+	cs.shape = shape
+	body.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.04
+	cm.bottom_radius = 0.24
+	cm.height = 0.7
+	cm.radial_segments = 8
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = _cone_mat()
+	body.add_child(mi)
+	var band := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.11
+	bm.bottom_radius = 0.15
+	bm.height = 0.12
+	bm.radial_segments = 8
+	bm.rings = 1
+	band.mesh = bm
+	band.position.y = 0.08
+	band.material_override = _white_mat()
+	body.add_child(band)
+	c.add_child(body)
+	c.props.append(body)
+
+
+static var _cone_m: StandardMaterial3D
+static var _white_m: StandardMaterial3D
+
+
+static func _cone_mat() -> StandardMaterial3D:
+	if _cone_m == null:
+		_cone_m = StandardMaterial3D.new()
+		_cone_m.albedo_color = Color(1.0, 0.35, 0.05)
+		_cone_m.emission_enabled = true
+		_cone_m.emission = Color(1.0, 0.3, 0.0)
+		_cone_m.emission_energy_multiplier = 0.25
+	return _cone_m
+
+
+static func _white_mat() -> StandardMaterial3D:
+	if _white_m == null:
+		_white_m = StandardMaterial3D.new()
+		_white_m.albedo_color = Color(0.95, 0.95, 0.95)
+		_white_m.emission_enabled = true
+		_white_m.emission = Color(1, 1, 1)
+		_white_m.emission_energy_multiplier = 0.4
+	return _white_m
+
+
+# ===========================================================================
+# Port and water
+
+static func _water(c) -> void:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(2600, 1400)
+	mi.mesh = pm
+	var m := ShaderMaterial.new()
+	m.shader = WaterShader
+	mi.material_override = m
+	mi.position = Vector3(250.0, 0.025, SEAWALL_Z + 700.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	c.add_child(mi)
+
+
+static func _port(c) -> void:
+	var p := PIER
+	var pc := Vector3(p.position.x + p.size.x * 0.5, 0.0, p.position.y + p.size.y * 0.5)
+	c.add_box("port", pc + Vector3(0, 0.03, 0), Vector3(p.size.x, 0.06, p.size.y))
+	var px0 := p.position.x
+	var px1 := p.position.x + p.size.x
+	var pz1 := p.position.y + p.size.y
+	# Sea walls (water side of everything) + pier edges
+	_sea_wall(c, Vector2(-1100, SEAWALL_Z), Vector2(px0, SEAWALL_Z))
+	_sea_wall(c, Vector2(px1, SEAWALL_Z), Vector2(1500, SEAWALL_Z))
+	_sea_wall(c, Vector2(px0, SEAWALL_Z), Vector2(px0, pz1))
+	_sea_wall(c, Vector2(px1, SEAWALL_Z), Vector2(px1, pz1))
+	_sea_wall(c, Vector2(px0, pz1), Vector2(px1, pz1))
+
+	# Container stacks
+	var colors := 6
+	for bx in 4:
+		for bz in 3:
+			var x_start := -45.0 + bx * 45.0
+			var z_start := 448.0 + bz * 27.0
+			for col in 3:
+				for row in 6:
+					var h := c._rng.randi_range(1, 4)
+					var cx := x_start + col * 12.6 + 6.1
+					var cz := z_start + row * 2.8
+					for lvl in h:
+						c.add_box("cont%d" % c._rng.randi_range(0, colors - 1), Vector3(cx, 1.3 + lvl * 2.6, cz), Vector3(12.1, 2.55, 2.42))
+					c.collide(Vector3(cx, 1.3, cz), Vector3(12.2, 2.6, 2.5))
+	# Warehouses
+	for wx: float in [-104.0, -74.0]:
+		var wc := Vector3(wx, 0.0, 500.0)
+		c.add_box("ware", wc + Vector3(0, 6.0, 0), Vector3(24.0, 12.0, 40.0))
+		c.add_box("roof", wc + Vector3(0, 12.2, 0), Vector3(25.0, 0.4, 41.0))
+		c.collide(wc + Vector3(0, 2.0, 0), Vector3(24.0, 4.0, 40.0))
+		for dz: float in [-10.0, 6.0]:
+			c.add_box("pole", wc + Vector3(12.05, 3.0, dz), Vector3(0.1, 5.5, 7.0))
+			c.add_box("lamp_cool", wc + Vector3(12.1, 6.2, dz), Vector3(0.12, 0.3, 3.0))
+			c.spot(wc + Vector3(12.8, 6.4, dz), Color(0.8, 0.88, 1.0), 4.0, 12.0, 75.0)
+		c.label("倉庫 %d" % (1 if wx < -80.0 else 2), wc + Vector3(0, 9.0, 20.1), 0.0, Color(0.9, 0.9, 0.9), 0.02)
+	# Gantry cranes at the quay
+	for cx: float in [-10.0, 70.0]:
+		var base := Vector3(cx, 0.0, pz1)
+		for lx: float in [-8.0, 8.0]:
+			for lz: float in [-9.0, 9.0]:
+				c.add_box("crane", base + Vector3(lx, 15.0, lz), Vector3(1.2, 30.0, 1.2))
+			c.collide(base + Vector3(lx, 1.0, -9.0), Vector3(1.4, 2.0, 1.4))
+		c.add_box("crane", base + Vector3(0, 30.5, 0), Vector3(18.0, 2.0, 20.0))
+		c.add_box("crane", base + Vector3(0, 32.5, 25.0), Vector3(2.4, 1.6, 75.0))
+		c.add_box("concrete", base + Vector3(3.0, 29.0, 6.0), Vector3(3.0, 2.5, 3.0))
+		c.add_box("aviation", base + Vector3(0, 33.6, 61.0), Vector3(0.5, 0.5, 0.5))
+		c.add_box("aviation", base + Vector3(-8.5, 31.8, -9.5), Vector3(0.5, 0.5, 0.5))
+		c.add_box("aviation", base + Vector3(8.5, 31.8, -9.5), Vector3(0.5, 0.5, 0.5))
+	# Ship moored at the quay
+	var sc := Vector3(30.0, 0.0, pz1 + 22.0)
+	c.add_box("hull", sc + Vector3(0, 2.5, 0), Vector3(190.0, 7.0, 24.0))
+	c.add_box("hull_red", sc + Vector3(0, 0.3, 0), Vector3(191.0, 0.8, 24.4))
+	c.add_box("concrete", sc + Vector3(0, 6.05, 0), Vector3(186.0, 0.1, 22.0))
+	for k in 12:
+		for r in 7:
+			var h := c._rng.randi_range(1, 3)
+			for lvl in h:
+				c.add_box("cont%d" % c._rng.randi_range(0, colors - 1), sc + Vector3(-80.0 + k * 13.0, 7.4 + lvl * 2.6, -8.4 + r * 2.8), Vector3(12.1, 2.55, 2.42))
+	var bridge := sc + Vector3(84.0, 0.0, 0.0)
+	c.add_box("b5", bridge + Vector3(0, 13.0, 0), Vector3(12.0, 14.0, 20.0))
+	c.add_box("crane", bridge + Vector3(-7.0, 18.0, 0), Vector3(3.0, 8.0, 4.0))
+	c.add_box("aviation", bridge + Vector3(0, 20.5, 0), Vector3(0.5, 0.5, 0.5))
+	c.add_box("nav_green", sc + Vector3(-95.0, 6.5, -12.5), Vector3(0.6, 0.6, 0.6))
+	c.omni(bridge + Vector3(-7.0, 15.0, -11.0), Color(1.0, 0.85, 0.6), 3.0, 18.0)
+	c.label("YORU MARU", sc + Vector3(-60.0, 4.0, -12.1), PI, Color(1, 1, 1), 0.04)
+	c.collide(sc + Vector3(0, 2.0, 0), Vector3(190.0, 4.0, 24.0))
+	# High-mast lights
+	for mx: float in [-40.0, 40.0, 120.0]:
+		var m := Vector3(mx, 0.0, 458.0)
+		c.add_box("pole", m + Vector3(0, 11.0, 0), Vector3(0.7, 22.0, 0.7))
+		c.add_box("sodium", m + Vector3(0, 22.2, 0), Vector3(3.0, 0.5, 3.0))
+		c.spot(m + Vector3(0, 21.8, 0), Color(1.0, 0.65, 0.3), 9.0, 45.0, 70.0)
+		c.collide(m + Vector3(0, 1.0, 0), Vector3(0.9, 2.0, 0.9))
+	c.label("港", Vector3(px1 - 6.0, 6.0, p.position.y + 4.0), 0.0, Color(0.6, 0.85, 1.0), 0.04)
+	c.walk_rings.append(Rect2(px0 + 3.0, p.position.y + 3.0, p.size.x - 6.0, 8.0))
+
+
+static func _sea_wall(c, a: Vector2, b: Vector2) -> void:
+	var d := b - a
+	var length := d.length()
+	var yaw := atan2(d.x, d.y)
+	var mid := (a + b) * 0.5
+	c.add_box("barrier", Vector3(mid.x, 0.45, mid.y), Vector3(0.6, 0.9, length), yaw)
+	c.collide(Vector3(mid.x, 0.6, mid.y), Vector3(0.8, 1.2, length), yaw)
+
+
+# ===========================================================================
+# City walls with exits
+
+static func _walls(c) -> void:
+	var lo: float = -c.HALF_ROAD - 0.5
+	var hi: float = c.EXTENT + c.HALF_ROAD + 0.5
+	var gap: float = c.ROAD + 1.0
+	_wall_line(c, true, lo, lo, hi, [180.0], gap)
+	_wall_line(c, true, hi, lo, hi, [60.0, 300.0], gap)
+	_wall_line(c, false, lo, lo, hi, [180.0], gap)
+	_wall_line(c, false, hi, lo, hi, [60.0, 300.0], gap)
+
+
+## horizontal = wall runs along X at z = fixed; otherwise along Z at x = fixed.
+static func _wall_line(c, horizontal: bool, fixed: float, from: float, to: float, gaps: Array, gap: float) -> void:
+	var cuts := [from]
+	for g: float in gaps:
+		cuts.append(g - gap * 0.5)
+		cuts.append(g + gap * 0.5)
+	cuts.append(to)
+	for k in range(0, cuts.size(), 2):
+		var a: float = cuts[k]
+		var b: float = cuts[k + 1]
+		var mid := (a + b) * 0.5
+		var length := b - a
+		var center := Vector3(mid, 0.55, fixed) if horizontal else Vector3(fixed, 0.55, mid)
+		var size := Vector3(length, 1.1, 1.0) if horizontal else Vector3(1.0, 1.1, length)
+		c.add_box("concrete", center, size)
+		c.collide(center, size)
+
+
+# ===========================================================================
+# Elevated railway (deck, pillars, rails). Trains are moved by train.gd.
+
+static func _viaduct(c) -> void:
+	var x := -330.0
+	while x < 860.0:
+		var cx := x + 30.0
+		c.add_box("via", Vector3(cx, VIA_Y - 0.4, VIA_Z), Vector3(60.0, 0.8, 9.0))
+		c.add_box("via", Vector3(cx, VIA_Y + 0.45, VIA_Z - 4.4), Vector3(60.0, 0.9, 0.25))
+		c.add_box("via", Vector3(cx, VIA_Y + 0.45, VIA_Z + 4.4), Vector3(60.0, 0.9, 0.25))
+		for tz: float in [-2.0, 2.0]:
+			c.add_box("via_dark", Vector3(cx, VIA_Y + 0.02, VIA_Z + tz), Vector3(60.0, 0.06, 2.4))
+			c.add_box("rail", Vector3(cx, VIA_Y + 0.12, VIA_Z + tz - 0.72), Vector3(60.0, 0.12, 0.08))
+			c.add_box("rail", Vector3(cx, VIA_Y + 0.12, VIA_Z + tz + 0.72), Vector3(60.0, 0.12, 0.08))
+		x += 60.0
+	# Pillars every 30 m: inside the city on the road's centre line (not at crossings),
+	# outside only where they don't block a road.
+	x = -330.0
+	while x <= 860.0:
+		var in_city: bool = x > -c.HALF_ROAD and x < c.EXTENT + c.HALF_ROAD
+		var ok := false
+		if in_city:
+			var m := fposmod(x, c.PITCH)
+			ok = m > c.HALF_ROAD + 4.0 and m < c.PITCH - c.HALF_ROAD - 4.0
+		else:
+			ok = not c.near_road(x, VIA_Z, 2.5) and not PLAZA.has_point(Vector2(x, VIA_Z))
+		if ok:
+			c.add_box("via", Vector3(x, (VIA_Y - 0.8) * 0.5, VIA_Z), Vector3(1.4, VIA_Y - 0.8, 1.8))
+			c.add_box("via", Vector3(x, VIA_Y - 1.0, VIA_Z), Vector3(1.6, 0.6, 8.0))
+			c.collide(Vector3(x, 1.0, VIA_Z), Vector3(1.5, 2.0, 1.9))
+		x += 30.0
+
+
+# ===========================================================================
+# Forests, hills, distant scenery
+
+static func _scenery(c, loop: PackedVector3Array) -> void:
+	var rng: RandomNumberGenerator = c._rng
+	var city_lo: float = -60.0
+	var city_hi: float = c.EXTENT + 55.0
+	# Inside the loop, outside the city
+	for k in 2600:
+		var x := rng.randf_range(-215.0, 735.0)
+		var z := rng.randf_range(-80.0, 405.0)
+		if x > city_lo and x < city_hi and z > city_lo and z < city_hi:
+			continue
+		if PLAZA.grow(6.0).has_point(Vector2(x, z)):
+			continue
+		if c.near_road(x, z, 4.5):
+			continue
+		if absf(z - VIA_Z) < 6.0:
+			continue
+		var touge := x > 413.0
+		c.tree(Vector3(x, 0.0, z), c.random_tree_type(false), rng.randf_range(0.8, 1.4) if touge else rng.randf_range(0.7, 1.1))
+	# Hills in the mountain area
+	for k in 90:
+		var x := rng.randf_range(430.0, 730.0)
+		var z := rng.randf_range(-70.0, 400.0)
+		if c.near_road(x, z, 22.0):
+			continue
+		var r := rng.randf_range(18.0, 40.0)
+		c.add_sphere("hill", Vector3(x, -r * 0.05, z), Vector3(r, rng.randf_range(6.0, 16.0), r * rng.randf_range(0.8, 1.3)))
+	# Outside the loop: trees and far towers (no collision needed)
+	var centre := Vector2(255.0, 165.0)
+	for i in range(0, loop.size(), 9):
+		var p := Vector2(loop[i].x, loop[i].z)
+		var out := (p - centre).normalized()
+		for k in 3:
+			var q := p + out * rng.randf_range(24.0, 140.0) + Vector2(rng.randf_range(-12, 12), rng.randf_range(-12, 12))
+			if q.y > SEAWALL_Z - 4.0:
+				continue
+			if c.near_road(q.x, q.y, 6.0):
+				continue
+			if rng.randf() < 0.3 and (p - centre).length() > 0.0 and out.y < 0.5:
+				var h := rng.randf_range(15.0, 60.0)
+				var w := rng.randf_range(12.0, 26.0)
+				c.add_box(c.building_key(), Vector3(q.x, h * 0.5, q.y), Vector3(w, h, w * rng.randf_range(0.7, 1.3)))
+				if h > 40.0:
+					c.add_box("aviation", Vector3(q.x, h + 0.3, q.y), Vector3(0.5, 0.5, 0.5))
+			else:
+				c.tree(Vector3(q.x, 0.0, q.y), c.random_tree_type(false), rng.randf_range(0.8, 1.4), false)

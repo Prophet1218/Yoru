@@ -44,7 +44,7 @@ jobs:
 
       - name: Smoke test (script errors fail the build)
         run: |
-          timeout 90 "$HOME/godot" --headless --path . --quit-after 300 2>&1 | tee run.log || true
+          timeout 150 "$HOME/godot" --headless --path . --quit-after 600 2>&1 | tee run.log || true
           if grep -nE "SCRIPT ERROR|Parse Error|Failed to load script|Compile Error" import.log run.log; then
             echo "::error::Script errors found"
             exit 1

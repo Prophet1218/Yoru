@@ -10,6 +10,9 @@ const Hud := preload("res://scripts/hud.gd")
 const Touch := preload("res://scripts/touch.gd")
 const EngineAudio := preload("res://scripts/engine_audio.gd")
 const Atmosphere := preload("res://scripts/atmosphere.gd")
+const Traffic := preload("res://scripts/traffic.gd")
+const Pedestrians := preload("res://scripts/pedestrians.gd")
+const Train := preload("res://scripts/train.gd")
 
 const PIXEL_SCALE := 2 # 3D is rendered at 1/PIXEL_SCALE resolution, then scaled up sharp
 const CAM_PITCH := -50.0
@@ -28,6 +31,9 @@ var touch: Touch
 var engine: EngineAudio
 var atmo: Atmosphere
 var env: Environment
+var traffic: Traffic
+var peds: Pedestrians
+var train: Train
 
 var _cam_target := Vector3.ZERO
 var _shake := 0.0
@@ -69,6 +75,16 @@ func _ready() -> void:
 	car.skids = skids
 	car.reset_to(city.spawn_position, 0.0)
 	car.crashed.connect(_on_crash)
+
+	traffic = Traffic.new()
+	world.add_child(traffic)
+	traffic.setup(city, car)
+	peds = Pedestrians.new()
+	world.add_child(peds)
+	peds.setup(city, car)
+	train = Train.new()
+	world.add_child(train)
+	train.setup(car)
 
 	cam = Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
@@ -243,6 +259,10 @@ func _process(delta: float) -> void:
 	engine.speed = car.speed
 	engine.wind_amb = atmo.wind
 	engine.rain_amb = atmo.rain
+	engine.train_amb = train.proximity
+	traffic.night = atmo.night
+	peds.rain = atmo.rain
+	train.night = atmo.night
 	engine.screech = maxf(car.rear_slip, car.front_slip * 0.6) * clampf(car.speed / 8.0, 0.0, 1.0) * lerpf(1.0, 0.4, atmo.wetness)
 
 	touch.visible = Input.get_connected_joypads().is_empty()

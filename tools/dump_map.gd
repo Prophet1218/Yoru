@@ -11,20 +11,41 @@ func _initialize() -> void:
 	for key in c._boxes:
 		for xf: Transform3D in c._boxes[key]:
 			var s := xf.basis.get_scale()
-			var yaw := xf.basis.get_euler().y
-			print("box %s %.2f %.2f %.2f %.2f %.2f %.2f %.3f" % [key, xf.origin.x, xf.origin.y, xf.origin.z, s.x, s.y, s.z, yaw])
+			print("box %s %.1f %.1f %.1f %.1f %.1f %.1f %.3f" % [key, xf.origin.x, xf.origin.y, xf.origin.z, s.x, s.y, s.z, xf.basis.get_euler().y])
+	for key in c._spheres:
+		for xf: Transform3D in c._spheres[key]:
+			var s := xf.basis.get_scale()
+			print("sph %s %.1f %.1f %.1f %.1f" % [key, xf.origin.x, xf.origin.z, s.x, s.z])
 	for key in c._planes:
 		for xf: Transform3D in c._planes[key]:
 			var s := xf.basis.get_scale()
-			print("plane %s %.2f %.2f %.2f %.2f %.3f" % [key, xf.origin.x, xf.origin.z, s.x, s.z, xf.basis.get_euler().y])
+			print("plane %s %.1f %.1f %.2f %.2f %.3f" % [key, xf.origin.x, xf.origin.z, s.x, s.z, xf.basis.get_euler().y])
+	for type in c._trees:
+		for e in c._trees[type]:
+			var xf: Transform3D = e[0]
+			var col: Color = e[1]
+			print("tree %s %.1f %.1f %.1f %s" % [type, xf.origin.x, xf.origin.z, xf.basis.get_scale().x, col.to_html(false)])
+	for key in c._road_grid:
+		for s: Vector3 in c._road_grid[key]:
+			print("road %.1f %.1f %.1f" % [s.x, s.y, s.z])
+	for mode in c._leds:
+		for e in c._leds[mode]:
+			var xf: Transform3D = e[0]
+			print("led %d %.1f %.1f %.1f %.1f" % [mode, xf.origin.x, xf.origin.z, xf.basis.get_scale().x, xf.basis.get_euler().y])
 	for l in c._lamps:
-		print("lamp %.2f %.2f" % [l.position.x, l.position.z])
+		print("lamp %.1f %.1f" % [l.position.x, l.position.z])
 	for l in c._night_lights:
 		var col: Color = l.light_color
-		print("light %.2f %.2f %s" % [l.position.x, l.position.z, col.to_html(false)])
+		print("light %.1f %.1f %s" % [l.position.x, l.position.z, col.to_html(false)])
+	for p in c.props:
+		print("cone %.1f %.1f" % [p.position.x, p.position.z])
+	for s in c.spectators:
+		var v: Vector3 = s[0]
+		print("spec %.1f %.1f" % [v.x, v.z])
 	for ch in c.get_children():
 		if ch is Node3D and ch.has_method("set_headlights"):
-			print("car %.2f %.2f %.3f" % [ch.position.x, ch.position.z, ch.rotation.y])
-	print("spawn %.2f %.2f" % [c.spawn_position.x, c.spawn_position.z])
+			print("car %.1f %.1f %.3f" % [ch.position.x, ch.position.z, ch.rotation.y])
+	print("labels %d" % c._labels.size())
+	print("spawn %.1f %.1f" % [c.spawn_position.x, c.spawn_position.z])
 	print("MAPDUMP_END")
 	quit()

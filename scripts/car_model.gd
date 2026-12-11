@@ -221,6 +221,11 @@ func set_brake(on: bool) -> void:
 
 
 func set_headlights(on: bool, delta: float) -> void:
+	if popups.is_empty():
+		_popup_angle = 1.3 if on else 0.0
+		if head_material:
+			head_material.emission_energy_multiplier = 4.0 if on else 0.0
+		return
 	var target := 1.3 if on else 0.0
 	_popup_angle = move_toward(_popup_angle, target, delta * 2.6)
 	for p in popups:
@@ -228,7 +233,58 @@ func set_headlights(on: bool, delta: float) -> void:
 	head_material.emission_energy_multiplier = 4.0 * clampf(_popup_angle / 1.3, 0.0, 1.0)
 
 
+## Boxy kei van (AI traffic).
+func build_van(paint: Color, lights_on: bool = true) -> void:
+	_lights_on = lights_on
+	body = Node3D.new()
+	add_child(body)
+	var paint_mat := StandardMaterial3D.new()
+	paint_mat.albedo_color = paint
+	paint_mat.roughness = 0.35
+	paint_mat.metallic = 0.2
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.03, 0.045, 0.07)
+	glass.roughness = 0.05
+	var black := Fx.lit(Color(0.03, 0.03, 0.035), 0.7)
+	_box(Vector3(1.48, 0.75, 3.4), Vector3(0, 0.62, 0), paint_mat)
+	_box(Vector3(1.44, 0.6, 2.95), Vector3(0, 1.28, 0.2), glass)
+	_box(Vector3(1.46, 0.12, 2.95), Vector3(0, 1.62, 0.2), paint_mat)
+	_box(Vector3(1.42, 0.62, 0.06), Vector3(0, 1.28, 1.66), paint_mat)
+	_box(Vector3(1.5, 0.12, 0.2), Vector3(0, 0.3, -1.68), black)
+	head_material = Fx.emissive(Color(1.0, 0.96, 0.86), 4.0 if lights_on else 0.0)
+	_box(Vector3(0.32, 0.16, 0.04), Vector3(-0.5, 0.78, -1.71), head_material)
+	_box(Vector3(0.32, 0.16, 0.04), Vector3(0.5, 0.78, -1.71), head_material)
+	_tail_idle = 1.6 if lights_on else 0.25
+	tail_material = Fx.emissive(Color(1.0, 0.06, 0.08), _tail_idle)
+	_box(Vector3(0.14, 0.4, 0.04), Vector3(-0.66, 0.8, 1.71), tail_material)
+	_box(Vector3(0.14, 0.4, 0.04), Vector3(0.66, 0.8, 1.71), tail_material)
+	var tyre_mesh := CylinderMesh.new()
+	tyre_mesh.top_radius = 0.27
+	tyre_mesh.bottom_radius = 0.27
+	tyre_mesh.height = 0.18
+	tyre_mesh.radial_segments = 10
+	tyre_mesh.rings = 1
+	var tyre := Fx.lit(Color(0.02, 0.02, 0.02), 0.9)
+	for i in 4:
+		var pivot := Node3D.new()
+		pivot.position = Vector3(-0.66 if i % 2 == 0 else 0.66, 0.27, -1.1 if i < 2 else 1.1)
+		add_child(pivot)
+		var w := MeshInstance3D.new()
+		w.mesh = tyre_mesh
+		w.material_override = tyre
+		w.rotation.z = PI * 0.5
+		pivot.add_child(w)
+		wheels.append(pivot)
+
+
+func add_taxi_sign() -> void:
+	var sign_mat := Fx.emissive(Color(1.0, 0.85, 0.3), 2.5)
+	_box(Vector3(0.55, 0.22, 0.28), Vector3(0, 1.36, 0.45), sign_mat)
+
+
 func show_flame(on: bool) -> void:
+	if flame == null:
+		return
 	flame.visible = on
 	if on:
 		flame.scale = Vector3.ONE * randf_range(0.7, 1.3)
