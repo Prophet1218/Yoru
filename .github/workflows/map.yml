@@ -1,0 +1,22 @@
+name: Dump map
+
+on:
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.5.1"
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot
+        run: |
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q "Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$HOME/godot"
+      - name: Import
+        run: timeout 300 "$HOME/godot" --headless --path . --import || true
+      - name: Dump
+        run: timeout 120 "$HOME/godot" --headless --path . --script res://tools/dump_map.gd 2>&1 | grep -v "^WARNING\|^     at:"
