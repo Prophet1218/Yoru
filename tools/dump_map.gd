@@ -58,6 +58,11 @@ func _initialize() -> void:
 				var vc: int = ch.mesh.surface_get_array_len(0) if ch.mesh and ch.mesh.get_surface_count() > 0 else -1
 				print("junction %.1f %.1f %.1f %.1f %.2f verts %d" % [ab.position.x, ab.position.z, ab.size.x, ab.size.z, ab.position.y, vc])
 	print("junctions %d nodes %d" % [jn, c.nodes.size()])
+	for pg in c.map_polys:
+		var parts := PackedStringArray()
+		for q: Vector2 in pg:
+			parts.append("%.1f,%.1f" % [q.x, q.y])
+		print("poly " + " ".join(parts))
 	print("spawn %.1f %.1f" % [c.spawn_position.x, c.spawn_position.z])
 	print("MAPDUMP_END")
 	quit()

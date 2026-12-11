@@ -43,7 +43,7 @@ func mark(wheel: int, pos: Vector3, active: bool) -> void:
 		return
 	var mid := (pos + _last[wheel]) * 0.5
 	var yaw := atan2(d.x, d.z)
-	var xf := Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, 1.0, length + 0.05)), Vector3(mid.x, mid.y + 0.035, mid.z))
+	var xf := Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, 1.0, length + 0.05)), Vector3(mid.x, mid.y + 0.1, mid.z))
 	multimesh.set_instance_transform(_next, xf)
 	_next = (_next + 1) % MAX_MARKS
 	_count = mini(_count + 1, MAX_MARKS)

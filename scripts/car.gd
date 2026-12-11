@@ -15,7 +15,7 @@ const MASS := 1240.0
 const INERTIA := 1450.0
 const CG_FRONT := 1.30
 const CG_REAR := 1.37
-const CG_HEIGHT := 0.48
+const CG_HEIGHT := 0.6
 const GRAVITY := 9.81
 const MU_FRONT := 1.2
 const MU_REAR := 1.24
@@ -31,7 +31,9 @@ const REDLINE := 8000.0
 const MAX_STEER := 0.66
 const BRAKE_FORCE := 12000.0
 const AIR_DRAG := 0.3
-const ROLL_RESIST := 180.0
+const ROLL_RESIST := 260.0
+## Engine braking torque (N·m at the crank) when off the throttle
+const ENGINE_BRAKE := 110.0
 const HANDBRAKE_GRIP := 0.55
 const STEER_ASSIST := 0.4
 ## Body slip angle (rad) beyond which the car is gently turned back (no spin-outs)
@@ -49,8 +51,8 @@ const DRIFT_GRIP_THROTTLE := 0.55 # rear side grip in a drift on full throttle
 const DRIFT_GRIP_LIFT := 0.8 # ...and off the throttle
 const SUBSTEPS := 4
 # Suspension
-const SPRING_K := 38000.0
-const DAMPER := 3000.0
+const SPRING_K := 25000.0
+const DAMPER := 2300.0
 const SAG := MASS * GRAVITY / 4.0 / SPRING_K
 const PITCH_INERTIA := 1900.0
 const ROLL_INERTIA := 650.0
@@ -444,8 +446,13 @@ func _integrate(h: float) -> void:
 	# Brakes
 	var fx_f := -clampf(vf_long * 1.5, -1.0, 1.0) * minf(_brake_input * BRAKE_FORCE * 0.62, cap_f)
 	fx_r += -clampf(vr_long * 1.5, -1.0, 1.0) * minf(_brake_input * BRAKE_FORCE * 0.38, cap_r)
+	# Engine braking off the throttle: stronger in low gears and at high revs
+	if throttle_effective < 0.05 and gear > 0 and not in_handbrake and _shift_timer <= 0.0:
+		var eb := ENGINE_BRAKE * (0.35 + 0.65 * rpm / REDLINE) * ratio * EFFICIENCY / WHEEL_RADIUS
+		fx_r -= clampf(vr_long * 0.8, -1.0, 1.0) * minf(eb, cap_r * 0.6)
 	if in_handbrake:
-		fx_r = -clampf(vr_long * 1.5, -1.0, 1.0) * cap_r * 0.7
+		# rear wheels locked: full sliding friction
+		fx_r = -clampf(vr_long * 2.0, -1.0, 1.0) * cap_r * 0.95
 
 	# Lateral forces limited by the friction circle
 	var lat_cap_f := sqrt(maxf(cap_f * cap_f - fx_f * fx_f, 0.0))
@@ -494,11 +501,11 @@ func _integrate(h: float) -> void:
 			yaw_rate += signf(bs) * DRIFT_HELP * throttle_effective * h * clampf(spd / 15.0, 0.0, 1.0)
 	heading += yaw_rate * h
 	# Drift momentum: the velocity follows the nose a little, so slides keep their speed
-	if drift_amount > 0.0 and spd > 5.0:
+	if drift_amount > 0.0 and spd > 5.0 and throttle_effective > 0.2 and not in_handbrake:
 		var fwd2 := Vector2(-sin(heading), -cos(heading))
 		var dlt := vel2.angle_to(fwd2)
 		if absf(dlt) < 1.6:
-			var lim := VEL_ALIGN * drift_amount * h
+			var lim := VEL_ALIGN * drift_amount * minf(throttle_effective * 1.5, 1.0) * h
 			vel2 = vel2.rotated(clampf(dlt, -lim, lim))
 
 	var k := 1.0 - exp(-8.0 * h)
@@ -520,7 +527,8 @@ func _update_effects(delta: float) -> void:
 		var w: Vector2 = WHEELS[i]
 		var mount := _heave + _pitch * (-w.y) + _roll * w.x
 		wy.append(maxf(_ground_s[i], mount - SAG - 0.12) + 0.31)
-	_model.set_suspension(_heave, _pitch, _roll, wy)
+	# body motion is shown exaggerated for a lively, readable top-down view
+	_model.set_suspension(_heave, _pitch * 1.7, _roll * 1.7, wy)
 	_model.set_brake(braking or in_handbrake)
 	_model.set_headlights(lights_on, delta)
 	var lamp := clampf(_model._popup_angle / 1.3, 0.0, 1.0)

@@ -197,7 +197,7 @@ static func gap_toward(s: PackedVector3Array, half_width: float, from: Vector2, 
 
 static func _loop(c) -> PackedVector3Array:
 	var s := spline(LOOP_PTS, true, 2.0)
-	ribbon(c, s, 24.0, 1, true, 0.016)
+	ribbon(c, s, 24.0, 1, true, 0.03)
 	c.loop_samples = s
 	c.loop_width = 24.0
 	var n := s.size()
@@ -246,7 +246,7 @@ static func _tall_lamp(c, base: Vector3, toward: Vector3, mat: String, col: Colo
 
 static func _touge(c) -> void:
 	var s := spline(TOUGE_PTS, false, 2.0)
-	ribbon(c, s, 9.0, 0, false, 0.015)
+	ribbon(c, s, 9.0, 0, false, 0.03)
 	var n := s.size()
 	barriers(c, s, 4.5, false, [], "rail", 2)
 	# Delineator posts
@@ -322,7 +322,12 @@ static func _connectors(c, loop: PackedVector3Array) -> void:
 		for k in steps + 1:
 			var p := a.lerp(b, float(k) / steps)
 			s.append(Vector3(p.x, 0.0, p.y))
-		ribbon(c, s, 14.0, 2, false, 0.017)
+		var e := s.size() - 1
+		if _min_dist_full(loop, b) < 3.0:
+			e = _trim_end(s, false, loop, 12.0)
+			_mouth(c, s, e, false, loop, 12.0, 7.0)
+		if e >= 1:
+			ribbon(c, s.slice(0, e + 1), 14.0, 2, false, 0.03)
 		if d[2]:
 			gaps.append(gap_toward(loop, 12.0, a, b))
 	# Island roads leave the loop through openings in its barriers
@@ -716,6 +721,105 @@ static func _min_dist(s: PackedVector3Array, p: Vector2) -> float:
 	return best
 
 
+## Index of the first sample (from that end) outside the joined road's surface.
+static func _trim_end(s: PackedVector3Array, from_start: bool, host: PackedVector3Array, hhw: float) -> int:
+	var n := s.size()
+	for k in mini(80, n / 2):
+		var i := k if from_start else n - 1 - k
+		if _min_dist_full(host, Vector2(s[i].x, s[i].z)) >= hhw - 0.3:
+			return i
+	return 0 if from_start else n - 1
+
+
+static func _min_dist_full(s: PackedVector3Array, p: Vector2) -> float:
+	var best := INF
+	for q in s:
+		var d := (q.x - p.x) * (q.x - p.x) + (q.z - p.y) * (q.z - p.y)
+		if d < best:
+			best = d
+	return sqrt(best)
+
+
+static func _bez(a: Vector3, b: Vector3, c: Vector3, t: float) -> Vector3:
+	return a.lerp(b, t).lerp(b.lerp(c, t), t)
+
+
+## Flared asphalt mouth where a road meets the edge of another one.
+static func _mouth(c, s: PackedVector3Array, i: int, from_start: bool, host: PackedVector3Array, hhw: float, hw: float) -> void:
+	var n := s.size()
+	var p := s[i]
+	var away := s[clampi(i + (3 if from_start else -3), 0, n - 1)] - p
+	away.y = 0.0
+	if away.length() < 0.01:
+		return
+	var t := away.normalized() # from the host into the joining road
+	var l := left_of(t)
+	# nearest host sample and its frame
+	var hi := 0
+	var bd := INF
+	for k in host.size():
+		var d := Vector2(host[k].x - p.x, host[k].z - p.z).length_squared()
+		if d < bd:
+			bd = d
+			hi = k
+	var hp := host[hi]
+	var th := host[mini(hi + 1, host.size() - 1)] - host[maxi(hi - 1, 0)]
+	th.y = 0.0
+	th = th.normalized()
+	var hn := left_of(th)
+	if hn.dot(p - hp) < 0.0:
+		hn = -hn
+	if th.dot(l) < 0.0:
+		th = -th
+	var flare := hw + 5.0
+	var e := hp + hn * hhw
+	var el := e + th * flare
+	var er := e - th * flare
+	var jl := p + l * hw
+	var jr := p - l * hw
+	var cl := hp + hn * hhw + th * th.dot(jl - hp)
+	var cr := hp + hn * hhw + th * th.dot(jr - hp)
+	var poly := PackedVector3Array([el - hn * 1.4, el])
+	for k in range(1, 8):
+		poly.append(_bez(el, cl, jl, k / 8.0))
+	poly.append(jl)
+	poly.append(jr)
+	for k in range(1, 8):
+		poly.append(_bez(jr, cr, er, k / 8.0))
+	poly.append(er)
+	poly.append(er - hn * 1.4)
+	var ctr := Vector3.ZERO
+	for q in poly:
+		ctr += q
+	ctr /= poly.size()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var y0 := hp.y
+	var y1 := p.y
+	for k in poly.size():
+		var q1 := poly[k]
+		var q2 := poly[(k + 1) % poly.size()]
+		for v in [ctr, q1, q2]:
+			var vv: Vector3 = v
+			var w := clampf((vv - hp).dot(hn) / maxf((p - hp).dot(hn), 0.1), 0.0, 1.0)
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2(0.5, 0.0))
+			st.add_vertex(Vector3(vv.x, lerpf(y0, y1, w) + 0.06, vv.z))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := ShaderMaterial.new()
+	m.shader = RoadShader
+	m.set_shader_parameter("mode", 3)
+	m.set_shader_parameter("width", hw * 2.0)
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	c.add_child(mi)
+	var mp := PackedVector2Array()
+	for q in poly:
+		mp.append(Vector2(q.x, q.z))
+	c.map_polys.append(mp)
+
+
 static func _near_gap(p: Vector3, gaps: Array, extra: float = 0.0) -> bool:
 	for g in gaps:
 		if Vector2(p.x, p.z).distance_to(g[0] as Vector2) < float(g[1]) + extra:
@@ -739,6 +843,18 @@ static func _island_roads(c) -> void:
 				var o: Dictionary = roads[oi]
 				if _min_dist(o["s"], p) < float(o["width"]) * 0.5 + 14.0:
 					joints.append([p, oi, ri])
+	# Which road (or the Wangan loop) each road end joins
+	var hosts := {}
+	for j in joints:
+		var rs: PackedVector3Array = roads[j[2]]["s"]
+		var end := 0 if Vector2(rs[0].x, rs[0].z).distance_to(j[0]) < 1.0 else 1
+		hosts["%d:%d" % [j[2], end]] = [roads[j[1]]["s"], float(roads[j[1]]["width"]) * 0.5]
+	for ri in roads.size():
+		var rs: PackedVector3Array = roads[ri]["s"]
+		for end in 2:
+			var q := rs[0] if end == 0 else rs[rs.size() - 1]
+			if c.ZONE.has_point(Vector2(q.x, q.z)) and _min_dist(c.loop_samples, Vector2(q.x, q.z)) < 20.0:
+				hosts["%d:%d" % [ri, end]] = [c.loop_samples, 12.0]
 	var gantry := 0
 	for ri in roads.size():
 		var r: Dictionary = roads[ri]
@@ -746,7 +862,23 @@ static func _island_roads(c) -> void:
 		var width: float = r["width"]
 		var hw := width * 0.5
 		var mode: int = r["mode"]
-		ribbon(c, s, width, mode, false, 0.012)
+		# The road stops at the edge of the road it joins; a flared mouth fills the corner
+		var a := 0
+		var b := s.size() - 1
+		for end in 2:
+			var key := "%d:%d" % [ri, end]
+			if not hosts.has(key):
+				continue
+			var hs: PackedVector3Array = hosts[key][0]
+			var hhw: float = hosts[key][1]
+			var i := _trim_end(s, end == 0, hs, hhw)
+			if end == 0:
+				a = i
+			else:
+				b = i
+			_mouth(c, s, i, end == 0, hs, hhw, hw)
+		if b - a >= 1:
+			ribbon(c, s.slice(a, b + 1), width, mode, false, 0.03)
 		var gaps := []
 		for j in joints:
 			if j[1] == ri:

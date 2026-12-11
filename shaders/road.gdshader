@@ -27,9 +27,35 @@ void fragment() {
 	float s = UV.y;
 	float n = fbm(p * 0.35);
 	float n2 = vnoise(p * 3.0);
-	vec3 col = vec3(0.058, 0.058, 0.07) * (0.8 + 0.4 * n) * (0.92 + 0.16 * n2);
+	// Asphalt: aggregate grain, slow colour variation, repair patches, cracks
+	float grain = vnoise(p * 11.0);
+	vec3 col = vec3(0.062, 0.062, 0.072) * (0.82 + 0.36 * n) * (0.9 + 0.2 * n2) * (0.93 + 0.14 * grain);
+	vec2 pc = p / vec2(6.0, 3.5);
+	float ph = hash12(floor(pc));
+	if (ph > 0.94) {
+		vec2 f = fract(pc);
+		float inside = step(0.08, f.x) * step(f.x, 0.92) * step(0.1, f.y) * step(f.y, 0.9);
+		col = mix(col, col * (ph > 0.97 ? 1.35 : 0.72), inside);
+	}
+	float crack = 1.0 - smoothstep(0.0, 0.012, abs(vnoise(p * 0.55 + 4.0) - 0.5));
+	crack *= smoothstep(0.55, 0.75, vnoise(p * 0.13));
+	col *= 1.0 - crack * 0.55;
+	// Darker worn tyre tracks along the lanes
+	if (mode == 2) {
+		float lane = width * 0.25;
+		float tr = 0.0;
+		for (int k = 0; k < 4; k++) {
+			float c0 = lane * (float(k) + 0.5);
+			tr += exp(-pow((x - c0 + (mod(float(k), 2.0) - 0.5) * 1.3) / 0.45, 2.0));
+		}
+		col *= 1.0 - 0.1 * clamp(tr, 0.0, 1.0);
+	} else if (mode == 1) {
+		float lane = width / 6.0;
+		float lx = mod(x, lane);
+		col *= 1.0 - 0.09 * (exp(-pow((lx - lane * 0.3) / 0.4, 2.0)) + exp(-pow((lx - lane * 0.7) / 0.4, 2.0)));
+	}
 	float mk = 0.0;
-	vec3 mcol = vec3(0.8, 0.8, 0.76);
+	vec3 mcol = vec3(0.92, 0.92, 0.88);
 	float dash = step(fract(s / 8.0), 0.45);
 	if (mode == 0) {
 		mk = max(line_at(x, 0.45, 0.08), line_at(x, width - 0.45, 0.08));
@@ -42,10 +68,10 @@ void fragment() {
 		float c = max(line_at(x, width * 0.5 - 0.2, 0.08), line_at(x, width * 0.5 + 0.2, 0.08));
 		if (c > 0.0) { mk = 1.0; mcol = vec3(0.95, 0.75, 0.15); }
 	} else if (mode == 2) {
-		mk = max(line_at(x, 0.45, 0.08), line_at(x, width - 0.45, 0.08));
-		mk = max(mk, line_at(x, width * 0.5, 0.11) * step(fract(s / 7.0), 0.43));
+		mk = max(line_at(x, 0.4, 0.075), line_at(x, width - 0.4, 0.075));
+		mk = max(mk, line_at(x, width * 0.5, 0.075) * step(fract(s / 8.0), 0.6));
 	}
-	mk *= 0.75 + 0.25 * n2;
+	mk *= (0.7 + 0.3 * n2) * (0.8 + 0.2 * grain);
 	col = mix(col, mcol, mk * 0.92);
 
 	float wet = clamp(wetness, 0.0, 1.0);

@@ -99,6 +99,7 @@ var node_trim: Array[float] = []
 
 # Map data
 var map_roads: Array = [] # [PackedVector3Array, width]
+var map_polys: Array = [] # junction surfaces (PackedVector2Array)
 var map_rects: Array = [] # [Vector2 centre, Vector2 size, yaw, Color]
 
 # Drivable height features (bumps, ramps, waves)
@@ -162,6 +163,7 @@ func build() -> void:
 
 func _setup_materials() -> void:
 	_mats["mark"] = Fx.lit(Color(0.75, 0.75, 0.72))
+	_mats["mark_dim"] = Fx.lit(Color(0.36, 0.36, 0.35))
 	_mats["walk"] = Fx.lit(Color(0.16, 0.16, 0.19))
 	_mats["lot"] = Fx.lit(Color(0.075, 0.075, 0.09))
 	_mats["plaza"] = Fx.lit(Color(0.085, 0.085, 0.095))
@@ -509,7 +511,8 @@ func height_at(x: float, z: float, ref: float = NAN) -> float:
 			_:
 				h = maxf(h, fh * 0.5 * (1.0 - cos(TAU * float(f["n"]) * t)))
 	if not ZONE.has_point(p):
-		return h + base_height_at(x, z, ref)
+		var on_road := not is_nan(road_height(x, z, 0.8, ref))
+		return h + base_height_at(x, z, ref) + _rough(x, z, 0.012 if on_road else 0.05)
 	if h > 0.0:
 		return h
 	var cx := int(floor(x / 20.0))
@@ -528,12 +531,17 @@ func height_at(x: float, z: float, ref: float = NAN) -> float:
 				else:
 					dmin = minf(dmin, d)
 	if nmin < (NODE_R + 0.5) * (NODE_R + 0.5):
-		return 0.0
+		return _rough(x, z, 0.012)
 	if dmin < HALF_ROAD * HALF_ROAD:
-		return 0.0
+		return _rough(x, z, 0.012)
 	if dmin < (HALF_ROAD + WALK) * (HALF_ROAD + WALK):
 		return 0.12
-	return 0.0
+	return _rough(x, z, 0.02)
+
+
+## Small surface undulations so the suspension keeps working (metres of amplitude).
+func _rough(x: float, z: float, amp: float) -> float:
+	return amp * (sin(x * 1.7 + z * 0.4) * sin(z * 1.3 - x * 0.6) + 0.5 * sin(x * 3.1 - z * 2.3))
 
 
 ## Smooth ground the car rides on outside the flat zone: island roads, else terrain.
@@ -953,7 +961,7 @@ func _build_roads() -> void:
 		var i0 := _trim_index(s, true, maxf(ta - 2.5, 0.0))
 		var i1 := _trim_index(s, false, maxf(tb - 2.5, 0.0))
 		if i1 - i0 >= 1:
-			Districts.ribbon(self, s.slice(i0, i1 + 1), ROAD_W, 2, false, 0.017)
+			Districts.ribbon(self, s.slice(i0, i1 + 1), ROAD_W, 2, false, 0.03)
 		for p in s:
 			_city_add(p, 0.0)
 		# Sidewalks on both sides, trimmed at the crossings and wherever they
@@ -990,11 +998,11 @@ func _build_roads() -> void:
 			var yaw := atan2(t.x, t.z)
 			var k := -HALF_ROAD + 1.0
 			while k <= HALF_ROAD - 1.0:
-				add_plane("mark", s[idx] + l * k + Vector3(0, 0.02, 0), Vector2(0.55, 2.4), yaw)
+				add_plane("mark", s[idx] + l * k + Vector3(0, 0.09, 0), Vector2(0.55, 2.4), yaw)
 				k += 1.15
 			# Stop line across the incoming (left-hand) lane
 			var sp := s[idx] + t * 2.6 - l * (HALF_ROAD * 0.5)
-			add_plane("mark", sp + Vector3(0, 0.02, 0), Vector2(HALF_ROAD - 0.4, 0.45), yaw + PI * 0.5)
+			add_plane("mark", sp + Vector3(0, 0.09, 0), Vector2(HALF_ROAD - 0.4, 0.45), yaw + PI * 0.5)
 		# Street lights: in pairs on both kerbs, evenly spaced
 		var length: float = e["len"]
 		var start := ta + 7.0
@@ -1014,10 +1022,10 @@ func _build_roads() -> void:
 			var t := Districts.tangent(s, mi, false)
 			var yaw := atan2(t.x, t.z)
 			var l := Vector3(t.z, 0, -t.x)
-			add_box("bump_y", s[mi] + Vector3(0, 0.05, 0), Vector3(ROAD_W - 0.4, 0.1, 1.2), yaw)
+			add_box("bump_y", s[mi] + Vector3(0, 0.08, 0), Vector3(ROAD_W - 0.4, 0.16, 1.3), yaw)
 			for k in 5:
-				add_box("bump_k", s[mi] + l * (-4.8 + k * 2.4) + Vector3(0, 0.06, 0), Vector3(1.0, 0.1, 1.22), yaw)
-			add_feature(s[mi], t, HALF_ROAD, 1.4, 0.13, 0)
+				add_box("bump_k", s[mi] + l * (-4.8 + k * 2.4) + Vector3(0, 0.09, 0), Vector3(1.0, 0.16, 1.32), yaw)
+			add_feature(s[mi], t, HALF_ROAD, 1.5, 0.17, 0)
 	for i in nodes.size():
 		_junction(i)
 		_city_add(nodes[i], 1.0)
@@ -1079,7 +1087,31 @@ func _junction(ni: int) -> void:
 		for v in [c, a, b]:
 			st.set_normal(Vector3.UP)
 			st.set_uv(Vector2(0.5, 0.0))
-			st.add_vertex((v as Vector3) + Vector3(0, 0.0185, 0))
+			st.add_vertex((v as Vector3) + Vector3(0, 0.06, 0))
+	# Faint dotted turn guides between neighbouring streets (as painted in Japan)
+	if n >= 3:
+		for k in n:
+			var pa2: Vector3 = ends[k][0]
+			var pb2: Vector3 = ends[(k + 1) % n][0]
+			var ua2: Vector3 = ends[k][1]
+			var ub2: Vector3 = ends[(k + 1) % n][1]
+			var d2 := wrapf(atan2(ub2.z, ub2.x) - atan2(ua2.z, ua2.x), 0.0, TAU)
+			if d2 > PI * 0.8:
+				continue
+			var a2 := pa2 - _left(ua2) * 1.5
+			var b2 := pb2 + _left(ub2) * 1.5
+			var length := a2.distance_to(c) + c.distance_to(b2)
+			var dots := int(length / 1.8)
+			for j in range(1, dots):
+				var tt := float(j) / dots
+				var q := a2.lerp(c, tt).lerp(c.lerp(b2, tt), tt)
+				var q2 := a2.lerp(c, tt + 0.01).lerp(c.lerp(b2, tt + 0.01), tt + 0.01)
+				var dv := q2 - q
+				add_plane("mark_dim", q + Vector3(0, 0.085, 0), Vector2(0.18, 0.7), atan2(dv.x, dv.z))
+	var mp := PackedVector2Array()
+	for q in poly:
+		mp.append(Vector2(q.x, q.z))
+	map_polys.append(mp)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	var m := ShaderMaterial.new()

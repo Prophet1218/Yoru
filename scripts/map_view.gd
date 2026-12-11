@@ -34,6 +34,7 @@ func setup(city) -> void:
 	var d := MapDrawer.new()
 	d.roads = city.map_roads
 	d.rects = city.map_rects
+	d.polys = city.map_polys
 	d.bounds = bounds
 	d.px = PX
 	d.terrain = city.terrain
