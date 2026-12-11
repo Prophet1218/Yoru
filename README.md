@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.2.0
+# Yoru 夜 – 1.3.0
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -13,6 +13,18 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Újdonságok az 1.3.0-ban
+
+- Organikus belváros: szabálytalan, kanyargós utcák, átlós utak, eltérő méretű tömbök,
+  az épületek az utak mentén sorakoznak, járdákkal, zebrákkal, fekvőrendőrökkel
+- R34-korszakot idéző GT kupé (szögletes karosszéria, fix fényszórók, nagy szárny, kerek hátsó lámpák)
+- Motorhang valódi felvételből (soros hathengeres hurkok fordulatszám és gáz szerint keverve)
+- Fix 640×360-as belső felbontás éles pixelekkel
+- Nappali fehér fátyol javítva
+- Térkép (M / TÉRKÉP gomb) és minitérkép a pozícióddal
+- Rugózás: karosszéria bólint, dől, a kerekek követik a talajt, járdaszegély, fekvőrendőr,
+  ugratók és hullámok a drift-placcon és a kikötőben, levegőben nincs tapadás
 
 ## Újdonságok az 1.2.0-ban
 
@@ -47,6 +59,7 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 | Fék / tolatás | FÉK (álló helyzetben tolat) | LT / X | S / ↓ |
 | Kézifék | KÉZIFÉK | B / RB | Space |
 | Vissza az útra | ÚJRA | Y / Back | R |
+| Térkép | TÉRKÉP | Start | M |
 | +1 óra (teszt) | – | – | T |
 | Következő időjárás (teszt) | – | – | Y |
 
