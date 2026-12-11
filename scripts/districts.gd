@@ -726,7 +726,7 @@ static func _trim_end(s: PackedVector3Array, from_start: bool, host: PackedVecto
 	var n := s.size()
 	for k in mini(80, n / 2):
 		var i := k if from_start else n - 1 - k
-		if _min_dist_full(host, Vector2(s[i].x, s[i].z)) >= hhw - 0.3:
+		if _min_dist_full(host, Vector2(s[i].x, s[i].z)) >= hhw + 6.0:
 			return i
 	return 0 if from_start else n - 1
 

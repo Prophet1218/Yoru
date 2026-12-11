@@ -60,15 +60,15 @@ func _draw() -> void:
 			draw_polyline(pts, Color(0.32, 0.32, 0.37) if w < 15.0 else Color(0.5, 0.42, 0.25), maxf(w * px, 2.0), false)
 	for pg in polys:
 		var pts := PackedVector2Array()
+		var ctr := Vector2.ZERO
 		for q: Vector2 in pg:
 			pts.append(to_map(q))
-		if pts.size() >= 3:
-			var tris := Geometry2D.triangulate_polygon(pts)
-			if tris.is_empty():
-				draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0.32, 0.32, 0.37), 3.0)
-			else:
-				for k in range(0, tris.size(), 3):
-					draw_colored_polygon(PackedVector2Array([pts[tris[k]], pts[tris[k + 1]], pts[tris[k + 2]]]), Color(0.32, 0.32, 0.37))
+			ctr += to_map(q)
+		if pts.size() < 3:
+			continue
+		ctr /= pts.size()
+		for k in pts.size():
+			draw_colored_polygon(PackedVector2Array([ctr, pts[k], pts[(k + 1) % pts.size()]]), Color(0.32, 0.32, 0.37))
 	for r in rects:
 		var c: Vector2 = r[0]
 		var sz: Vector2 = r[1]
