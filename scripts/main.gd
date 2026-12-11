@@ -217,7 +217,7 @@ func _physics_process(delta: float) -> void:
 	var raw := Input.get_axis("steer_left", "steer_right")
 	if touch.visible and touch.steer != 0.0:
 		raw = touch.steer
-	var rate := 7.0 if absf(raw) > absf(_steer) else 9.0
+	var rate := 16.0 if absf(raw) > absf(_steer) else 20.0
 	_steer = move_toward(_steer, raw, rate * delta)
 	car.in_steer = _steer
 	car.in_throttle = maxf(Input.get_action_strength("throttle"), touch.gas)

@@ -12,15 +12,15 @@ const CarModel := preload("res://scripts/car_model.gd")
 const Fx := preload("res://scripts/fx.gd")
 
 const MASS := 1240.0
-const INERTIA := 1850.0
+const INERTIA := 1450.0
 const CG_FRONT := 1.30
 const CG_REAR := 1.37
 const CG_HEIGHT := 0.48
 const GRAVITY := 9.81
-const MU_FRONT := 1.18
-const MU_REAR := 1.08
-const TIRE_B := 11.0
-const TIRE_C := 1.45
+const MU_FRONT := 1.2
+const MU_REAR := 1.24
+const TIRE_B := 9.5
+const TIRE_C := 1.18
 const WHEEL_RADIUS := 0.32
 const GEARS := [3.25, 2.10, 1.52, 1.18, 0.95, 0.80]
 const REVERSE_RATIO := 3.3
@@ -33,7 +33,9 @@ const BRAKE_FORCE := 12000.0
 const AIR_DRAG := 0.42
 const ROLL_RESIST := 180.0
 const HANDBRAKE_GRIP := 0.38
-const STEER_ASSIST := 0.8
+const STEER_ASSIST := 1.0
+## Body slip angle (rad) beyond which the car is gently turned back (no spin-outs)
+const MAX_SLIP := 0.95
 const SUBSTEPS := 4
 # Suspension
 const SPRING_K := 38000.0
@@ -259,9 +261,9 @@ func _update_controls(delta: float) -> void:
 	var speed_factor := lerpf(1.0, 0.36, clampf(speed / 45.0, 0.0, 1.0))
 	var target := -in_steer * MAX_STEER * speed_factor
 	if speed > 3.0 and v_long > 0.0:
-		target += clampf(-body_slip, -MAX_STEER, MAX_STEER) * STEER_ASSIST * (1.0 - absf(in_steer) * 0.5)
+		target += clampf(-body_slip, -MAX_STEER, MAX_STEER) * STEER_ASSIST * (1.0 - absf(in_steer) * 0.3)
 	target = clampf(target, -MAX_STEER, MAX_STEER)
-	steer_angle = move_toward(steer_angle, target, 4.0 * delta)
+	steer_angle = move_toward(steer_angle, target, 10.0 * delta)
 
 
 func _sample_ground(delta: float) -> void:
@@ -387,7 +389,7 @@ func _integrate(h: float) -> void:
 	wheelspin = false
 	if absf(drive) > cap_r * 0.92:
 		wheelspin = true
-		fx_r = signf(drive) * cap_r * 0.78
+		fx_r = signf(drive) * cap_r * 0.9
 
 	# Brakes
 	var fx_f := -clampf(vf_long * 1.5, -1.0, 1.0) * minf(_brake_input * BRAKE_FORCE * 0.62, cap_f)
@@ -397,7 +399,8 @@ func _integrate(h: float) -> void:
 
 	# Lateral forces limited by the friction circle
 	var lat_cap_f := sqrt(maxf(cap_f * cap_f - fx_f * fx_f, 0.0))
-	var lat_cap_r := sqrt(maxf(cap_r * cap_r - fx_r * fx_r, 0.0))
+	# Rear keeps most of its side grip under power, so a drift can be held on the throttle
+	var lat_cap_r := maxf(sqrt(maxf(cap_r * cap_r - fx_r * fx_r, 0.0)), cap_r * 0.72)
 	if in_handbrake:
 		lat_cap_r = cap_r * HANDBRAKE_GRIP
 	var fy_f := clampf(_tire(alpha_f) * cap_f, -lat_cap_f, lat_cap_f)
@@ -414,7 +417,15 @@ func _integrate(h: float) -> void:
 	vel2 += accel * h
 	var yaw_torque := (rel_f.y * f_front.x - rel_f.x * f_front.y) + (rel_r.y * f_rear.x - rel_r.x * f_rear.y)
 	yaw_rate += yaw_torque / INERTIA * h
-	yaw_rate -= yaw_rate * 0.6 * h
+	yaw_rate -= yaw_rate * (0.6 + 1.4 * (1.0 - absf(in_steer))) * h
+	# Spin-out guard: past MAX_SLIP the car is turned back towards its direction of travel
+	var v_long2 := vel2.dot(fwd)
+	if spd > 4.0 and v_long2 > 0.0:
+		var bs := atan2(vel2.dot(right), v_long2)
+		var excess := absf(bs) - MAX_SLIP
+		if excess > 0.0:
+			yaw_rate -= signf(bs) * excess * 9.0 * h * 10.0
+			yaw_rate *= 1.0 - minf(excess * 6.0 * h, 0.5)
 	heading += yaw_rate * h
 
 	var k := 1.0 - exp(-8.0 * h)
