@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.3.0
+# Yoru 夜 – 1.4.0
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -13,6 +13,19 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Újdonságok az 1.4.0-ban
+
+- **Sziget-térkép** (Forza Horizon 6 ihletésű): a város egy déli öböl partján fekszik, körülötte hegyek, egy havas csúcsú vulkán, öblök, strandok és két déli félsziget.
+- **Valódi domborzat**: az utak emelkednek és lejtenek, emelkedőn lassul, lejtőn gyorsul az autó.
+- **Úthálózat**: körbefutó parti autópálya, középső autópálya a hegyek között, *Yoru-san* hágó hajtűkanyarokkal a vulkánon, nyugati hegyi út, valamint a két félszigetet bejáró parti út.
+- **Élet a szigeten**: erdők, rizsföldek, sziklák, kis falvak boltokkal, kilátó toriival a hágó tetején, szélerőművek és világítótorony.
+- **Új autó**: alacsony poligonszámú Nissan GT-R modell, kormányzott és rugózó kerekekkel.
+- **Kereszteződések**: a körök helyett rendes kereszteződés-felület, lekerekített járdasarkok, stopvonalak.
+- **Rendezett utcai lámpák**: párban, egyenletes közönként.
+- **Japán jelzőlámpák**: az úttest fölé nyúló karral (bal oldalon zöld, jobbra piros).
+- A fák már nem kerülnek az utakra, és ha az autó a tengerbe hajt, visszakerül a legközelebbi útra.
+- A térkép és a minimap a teljes szigetet mutatja.
 
 ## Újdonságok az 1.3.0-ban
 
@@ -92,3 +105,8 @@ Minden `main`-re küldött commit után a GitHub lefordítja a játékot, és az
 a **Releases** oldalon jelenik meg (`Yoru-<verzió>.apk`). Az aláíró kulcs a
 `ci/yoru.keystore` (személyes használatra, így minden build frissítésként
 települ a korábbira).
+
+## Források
+
+- Autómodell: ["Nissan GTR"](https://sketchfab.com) – David Sirera, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- A sziget domborzatát és útjait a `tools/worldgen/gen.py` generálja (`world/` mappa). Módosítás után: `python3 tools/worldgen/gen.py elonezet.png`
