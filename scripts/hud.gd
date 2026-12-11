@@ -13,6 +13,8 @@ var _drift_points: Label
 var _popup: Label
 var _speed: Label
 var _unit: Label
+var _clock: Label
+var _fps: Label
 var _rpm := 0.0
 var _drift_alpha := 0.0
 var _popup_t := 0.0
@@ -28,6 +30,8 @@ func _ready() -> void:
 	_popup = _label(30, CYAN, HORIZONTAL_ALIGNMENT_CENTER)
 	_speed = _label(58, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	_unit = _label(16, Color(0.8, 0.8, 0.95), HORIZONTAL_ALIGNMENT_CENTER)
+	_clock = _label(18, Color(0.9, 0.9, 1.0), HORIZONTAL_ALIGNMENT_RIGHT)
+	_fps = _label(13, Color(0.6, 0.6, 0.75), HORIZONTAL_ALIGNMENT_LEFT)
 	_popup.modulate.a = 0.0
 	resized.connect(_layout)
 	_layout()
@@ -63,9 +67,16 @@ func _layout() -> void:
 	_speed.size = Vector2(w, 70)
 	_unit.position = Vector2(0, h - 66)
 	_unit.size = Vector2(w, 22)
+	_clock.position = Vector2(w - 640, 26)
+	_clock.size = Vector2(500, 28)
+	_fps.position = Vector2(28, 76)
+	_fps.size = Vector2(200, 20)
 
 
-func update_from(car, drift, best: int, delta: float) -> void:
+func update_from(car, drift, best: int, delta: float, atmo = null) -> void:
+	if atmo:
+		_clock.text = "%s   %s" % [atmo.weather_text(), atmo.clock_text()]
+	_fps.text = "%d FPS" % Engine.get_frames_per_second()
 	_speed.text = str(int(car.speed * 3.6))
 	var g: String = "R" if car.gear < 0 else str(car.gear)
 	_unit.text = "%s   ·   km/h" % g

@@ -9,10 +9,12 @@ const Drift := preload("res://scripts/drift.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Touch := preload("res://scripts/touch.gd")
 const EngineAudio := preload("res://scripts/engine_audio.gd")
+const Atmosphere := preload("res://scripts/atmosphere.gd")
 
 const PIXEL_SCALE := 2 # 3D is rendered at 1/PIXEL_SCALE resolution, then scaled up sharp
 const CAM_PITCH := -50.0
 const CAM_YAW := 30.0
+const CAM_DIST := 200.0 # far away + narrow FOV = almost orthographic look
 const SAVE_PATH := "user://yoru.cfg"
 
 var viewport: SubViewport
@@ -24,11 +26,15 @@ var drift: Drift
 var hud: Hud
 var touch: Touch
 var engine: EngineAudio
+var atmo: Atmosphere
+var env: Environment
 
 var _cam_target := Vector3.ZERO
 var _shake := 0.0
 var _steer := 0.0
 var _best := 0
+var _cam_size := 28.0
+var _shadow_timer := 0.0
 
 
 func _ready() -> void:
@@ -44,6 +50,7 @@ func _ready() -> void:
 	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	viewport = SubViewport.new()
 	viewport.msaa_3d = Viewport.MSAA_DISABLED
+	viewport.positional_shadow_atlas_size = 4096
 	container.add_child(viewport)
 
 	world = Node3D.new()
@@ -64,10 +71,10 @@ func _ready() -> void:
 	car.crashed.connect(_on_crash)
 
 	cam = Camera3D.new()
-	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	cam.size = 28.0
-	cam.near = 1.0
-	cam.far = 500.0
+	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+	cam.fov = _fov_for(_cam_size)
+	cam.near = 120.0
+	cam.far = 340.0
 	cam.rotation_degrees = Vector3(CAM_PITCH, CAM_YAW, 0.0)
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	world.add_child(cam)
@@ -78,6 +85,9 @@ func _ready() -> void:
 	add_child(drift)
 	engine = EngineAudio.new()
 	add_child(engine)
+	car.backfire.connect(engine.backfire)
+	car.blow_off.connect(engine.blow_off)
+	atmo.lightning_struck.connect(func(): engine.thunder(randf_range(0.4, 2.5)))
 
 	var ui := CanvasLayer.new()
 	add_child(ui)
@@ -92,7 +102,7 @@ func _ready() -> void:
 
 
 func _setup_environment() -> void:
-	var env := Environment.new()
+	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.015, 0.012, 0.035)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -111,6 +121,15 @@ func _setup_environment() -> void:
 	env.set_glow_level(2, 0.8)
 	env.set_glow_level(3, 0.5)
 	env.set_glow_level(4, 0.3)
+	# Wet-road reflections + contact shadows
+	env.ssr_enabled = true
+	env.ssr_max_steps = 56
+	env.ssr_fade_in = 0.1
+	env.ssr_fade_out = 1.5
+	env.ssr_depth_tolerance = 0.4
+	env.ssao_enabled = true
+	env.ssao_radius = 1.2
+	env.ssao_intensity = 1.6
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.15
 	env.adjustment_contrast = 1.05
@@ -118,13 +137,13 @@ func _setup_environment() -> void:
 	we.environment = env
 	world.add_child(we)
 
-	var moon := DirectionalLight3D.new()
-	moon.light_color = Color(0.55, 0.62, 1.0)
-	moon.light_energy = 0.45
-	moon.shadow_enabled = true
-	moon.directional_shadow_max_distance = 140.0
-	moon.rotation_degrees = Vector3(-58.0, -35.0, 0.0)
-	world.add_child(moon)
+	atmo = Atmosphere.new()
+	world.add_child(atmo)
+	atmo.setup(env)
+
+
+func _fov_for(visible_height: float) -> float:
+	return rad_to_deg(2.0 * atan(visible_height * 0.5 / CAM_DIST))
 
 
 func _setup_input() -> void:
@@ -134,6 +153,8 @@ func _setup_input() -> void:
 	_action("steer_right", [_key(KEY_D), _key(KEY_RIGHT), _axis(JOY_AXIS_LEFT_X, 1.0), _btn(JOY_BUTTON_DPAD_RIGHT)])
 	_action("handbrake", [_key(KEY_SPACE), _btn(JOY_BUTTON_B), _btn(JOY_BUTTON_RIGHT_SHOULDER)])
 	_action("reset_car", [_key(KEY_R), _btn(JOY_BUTTON_Y), _btn(JOY_BUTTON_BACK)])
+	_action("time_skip", [_key(KEY_T)])
+	_action("weather_next", [_key(KEY_Y)])
 
 
 func _action(action_name: String, events: Array) -> void:
@@ -174,6 +195,13 @@ func _physics_process(delta: float) -> void:
 	car.in_handbrake = Input.is_action_pressed("handbrake") or touch.handbrake
 	if Input.is_action_just_pressed("reset_car"):
 		_reset_car()
+	if Input.is_action_just_pressed("time_skip"):
+		atmo.skip_hour()
+	if Input.is_action_just_pressed("weather_next"):
+		atmo.next_weather()
+	car.grip_scale = lerpf(1.0, 0.74, atmo.wetness)
+	car.lights_on = atmo.night > 0.3 or atmo.fog > 0.4 or atmo.rain > 0.45
+	car.wind = Vector3(atmo.wind_dir.x, 0.0, atmo.wind_dir.y) * atmo.wind
 	drift.update(delta, car)
 
 
@@ -184,15 +212,16 @@ func _process(delta: float) -> void:
 		ahead = ahead.normalized() * 12.0
 	_cam_target = _cam_target.lerp(p + ahead, 1.0 - exp(-5.0 * delta))
 	var size_target := lerpf(26.0, 36.0, clampf(car.speed / 50.0, 0.0, 1.0))
-	cam.size = lerpf(cam.size, size_target, 1.0 - exp(-1.5 * delta))
+	_cam_size = lerpf(_cam_size, size_target, 1.0 - exp(-1.5 * delta))
+	cam.fov = _fov_for(_cam_size)
 
 	var b := cam.global_transform.basis
-	var pos := _cam_target + b.z * 150.0
+	var pos := _cam_target + b.z * CAM_DIST
 	if _shake > 0.0:
 		pos += (b.x * randf_range(-1.0, 1.0) + b.y * randf_range(-1.0, 1.0)) * _shake
 		_shake = maxf(_shake - delta * 1.5, 0.0)
 	# Snap the camera to whole pixels so the pixel art doesn't shimmer.
-	var texel := cam.size / maxf(float(viewport.size.y), 1.0)
+	var texel := _cam_size / maxf(float(viewport.size.y), 1.0)
 	var local := b.transposed() * pos
 	local.x = roundf(local.x / texel) * texel
 	local.y = roundf(local.y / texel) * texel
@@ -200,12 +229,24 @@ func _process(delta: float) -> void:
 
 	RenderingServer.global_shader_parameter_set("car_pos", p + Vector3(0.0, 0.8, 0.0))
 
+	atmo.update(delta, _cam_target)
+	city.set_night(atmo.night)
+	city.set_wetness(atmo.wetness)
+	_shadow_timer -= delta
+	if _shadow_timer <= 0.0:
+		_shadow_timer = 0.3
+		city.update_shadows(p)
+
 	engine.rpm = car.rpm
 	engine.throttle = car.throttle_effective
-	engine.screech = maxf(car.rear_slip, car.front_slip * 0.6) * clampf(car.speed / 8.0, 0.0, 1.0)
+	engine.boost = car.boost
+	engine.speed = car.speed
+	engine.wind_amb = atmo.wind
+	engine.rain_amb = atmo.rain
+	engine.screech = maxf(car.rear_slip, car.front_slip * 0.6) * clampf(car.speed / 8.0, 0.0, 1.0) * lerpf(1.0, 0.4, atmo.wetness)
 
 	touch.visible = Input.get_connected_joypads().is_empty()
-	hud.update_from(car, drift, maxi(_best, drift.total), delta)
+	hud.update_from(car, drift, maxi(_best, drift.total), delta, atmo)
 
 
 func _on_crash(impact: float) -> void:

@@ -1,68 +1,207 @@
 extends Node3D
-## Low-poly fictional 90s JDM fastback coupe, built from code.
+## Detailed low-poly fictional 90s JDM fastback coupe, built from code:
+## lofted body and greenhouse, pop-up headlights, quad round taillights,
+## bronze wheels, wing, mirrors, skirts, diffuser, exhaust with flame.
 
 const Fx := preload("res://scripts/fx.gd")
+
+# Body stations: [z, half width, bottom y, top y]  (front is -Z)
+const HULL := [
+	[-2.25, 0.74, 0.32, 0.58],
+	[-2.18, 0.83, 0.26, 0.66],
+	[-1.95, 0.86, 0.23, 0.71],
+	[-1.35, 0.87, 0.22, 0.75],
+	[-0.70, 0.875, 0.22, 0.80],
+	[0.40, 0.88, 0.22, 0.83],
+	[1.40, 0.885, 0.23, 0.85],
+	[1.95, 0.87, 0.25, 0.86],
+	[2.20, 0.82, 0.30, 0.84],
+	[2.27, 0.76, 0.34, 0.78],
+]
+# Greenhouse stations: [z, half width, base y, top y]
+const CABIN := [
+	[-0.74, 0.80, 0.80, 0.81],
+	[-0.02, 0.70, 0.83, 1.24],
+	[0.95, 0.69, 0.84, 1.23],
+	[1.96, 0.80, 0.86, 0.875],
+]
 
 var body: Node3D
 var wheels: Array[Node3D] = []
 var tail_material: StandardMaterial3D
 var head_material: StandardMaterial3D
+var popups: Array[Node3D] = []
+var flame: MeshInstance3D
 var _tail_idle := 1.6
+var _popup_angle := 0.0
+var _lights_on := false
 
 
 func build(paint: Color, lights_on: bool = true) -> void:
+	_lights_on = lights_on
 	body = Node3D.new()
 	body.name = "Body"
 	add_child(body)
 
 	var paint_mat := StandardMaterial3D.new()
 	paint_mat.albedo_color = paint
-	paint_mat.metallic = 0.35
-	paint_mat.roughness = 0.35
-	var black := Fx.lit(Color(0.03, 0.03, 0.035), 0.8)
-	var glass := Fx.lit(Color(0.04, 0.06, 0.1), 0.15)
-	glass.metallic = 0.6
+	paint_mat.metallic = 0.5
+	paint_mat.roughness = 0.28
+	paint_mat.clearcoat_enabled = true
+	paint_mat.clearcoat = 1.0
+	paint_mat.clearcoat_roughness = 0.05
+	var black := Fx.lit(Color(0.025, 0.025, 0.03), 0.7)
+	var trim := Fx.lit(Color(0.05, 0.05, 0.055), 0.4)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.03, 0.045, 0.07)
+	glass.metallic = 0.4
+	glass.roughness = 0.04
+	var chrome := StandardMaterial3D.new()
+	chrome.albedo_color = Color(0.8, 0.8, 0.82)
+	chrome.metallic = 1.0
+	chrome.roughness = 0.18
+	var plate := Fx.lit(Color(0.85, 0.85, 0.8), 0.5)
 
-	# Lower body + skirts
-	_box(Vector3(1.72, 0.50, 4.46), Vector3(0, 0.47, 0), paint_mat)
-	_box(Vector3(1.76, 0.10, 4.30), Vector3(0, 0.25, 0), black)
-	# Slanted glass cabin (fastback) + roof
+	# --- Lofted body + greenhouse
+	var hull := MeshInstance3D.new()
+	hull.mesh = _hull_mesh()
+	hull.material_override = paint_mat
+	body.add_child(hull)
 	var cabin := MeshInstance3D.new()
-	cabin.mesh = _frustum(0.72, 1.20, 1.60, -0.55, 1.55, 1.30, 0.05, 1.05)
-	cabin.material_override = glass
+	cabin.mesh = _cabin_mesh()
+	cabin.set_surface_override_material(0, glass)
+	cabin.set_surface_override_material(1, paint_mat)
 	body.add_child(cabin)
-	_box(Vector3(1.28, 0.05, 0.98), Vector3(0, 1.215, 0.55), paint_mat)
-	# Rear wing
-	_box(Vector3(1.62, 0.05, 0.34), Vector3(0, 1.02, 2.02), black)
-	_box(Vector3(0.06, 0.28, 0.12), Vector3(-0.6, 0.86, 2.02), black)
-	_box(Vector3(0.06, 0.28, 0.12), Vector3(0.6, 0.86, 2.02), black)
-	# Lights
-	head_material = Fx.emissive(Color(1.0, 0.95, 0.85), 3.0 if lights_on else 0.0)
-	_box(Vector3(0.46, 0.11, 0.06), Vector3(-0.58, 0.64, -2.24), head_material)
-	_box(Vector3(0.46, 0.11, 0.06), Vector3(0.58, 0.64, -2.24), head_material)
-	_tail_idle = 1.6 if lights_on else 0.25
-	tail_material = Fx.emissive(Color(1.0, 0.08, 0.1), _tail_idle)
-	_box(Vector3(1.50, 0.12, 0.06), Vector3(0, 0.66, 2.24), tail_material)
 
-	# Wheels (not tilted with the body)
-	var wheel_mesh := CylinderMesh.new()
-	wheel_mesh.top_radius = 0.32
-	wheel_mesh.bottom_radius = 0.32
-	wheel_mesh.height = 0.24
-	wheel_mesh.radial_segments = 10
-	wheel_mesh.rings = 1
+	# --- Front
+	_box(Vector3(1.66, 0.09, 0.22), Vector3(0, 0.25, -2.12), black) # splitter
+	_box(Vector3(0.95, 0.13, 0.04), Vector3(0, 0.42, -2.255), black) # intake
+	_box(Vector3(0.40, 0.11, 0.02), Vector3(0, 0.40, -2.275), plate) # plate
+	var amber := Fx.emissive(Color(1.0, 0.55, 0.1), 1.0 if lights_on else 0.15)
+	_box(Vector3(0.2, 0.05, 0.03), Vector3(-0.6, 0.47, -2.245), amber)
+	_box(Vector3(0.2, 0.05, 0.03), Vector3(0.6, 0.47, -2.245), amber)
+	# Pop-up headlights (hinged at the rear edge)
+	head_material = Fx.emissive(Color(1.0, 0.96, 0.86), 4.0 if lights_on else 0.0)
+	for sx: float in [-0.55, 0.55]:
+		var pivot := Node3D.new()
+		pivot.position = Vector3(sx, 0.715, -1.66)
+		body.add_child(pivot)
+		var pod := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = Vector3(0.44, 0.09, 0.36)
+		pod.mesh = pm
+		pod.material_override = paint_mat
+		pod.position = Vector3(0, 0, -0.18)
+		pivot.add_child(pod)
+		var lens := MeshInstance3D.new()
+		var lm := BoxMesh.new()
+		lm.size = Vector3(0.38, 0.02, 0.3)
+		lens.mesh = lm
+		lens.material_override = head_material
+		lens.position = Vector3(0, 0.05, -0.18)
+		pivot.add_child(lens)
+		popups.append(pivot)
+	# Mirrors
+	_box(Vector3(0.13, 0.08, 0.16), Vector3(-0.9, 0.93, -0.55), paint_mat)
+	_box(Vector3(0.13, 0.08, 0.16), Vector3(0.9, 0.93, -0.55), paint_mat)
+	# Side skirts + rear diffuser
+	_box(Vector3(0.06, 0.08, 2.5), Vector3(-0.88, 0.27, 0.1), black)
+	_box(Vector3(0.06, 0.08, 2.5), Vector3(0.88, 0.27, 0.1), black)
+	_box(Vector3(1.4, 0.08, 0.22), Vector3(0, 0.28, 2.2), black)
+	# Rear: garnish, quad round taillights, plate
+	_box(Vector3(1.38, 0.16, 0.02), Vector3(0, 0.66, 2.275), trim)
+	_tail_idle = 1.6 if lights_on else 0.25
+	tail_material = Fx.emissive(Color(1.0, 0.06, 0.08), _tail_idle)
+	var tl := CylinderMesh.new()
+	tl.top_radius = 0.085
+	tl.bottom_radius = 0.085
+	tl.height = 0.04
+	tl.radial_segments = 10
+	for tx: float in [-0.62, -0.38, 0.38, 0.62]:
+		var t := MeshInstance3D.new()
+		t.mesh = tl
+		t.material_override = tail_material
+		t.rotation.x = PI * 0.5
+		t.position = Vector3(tx, 0.66, 2.29)
+		body.add_child(t)
+	_box(Vector3(0.40, 0.11, 0.02), Vector3(0, 0.47, 2.29), plate)
+	# Wing with end plates
+	_box(Vector3(1.62, 0.035, 0.32), Vector3(0, 1.06, 2.02), black)
+	_box(Vector3(0.025, 0.16, 0.38), Vector3(-0.81, 1.03, 2.02), black)
+	_box(Vector3(0.025, 0.16, 0.38), Vector3(0.81, 1.03, 2.02), black)
+	_box(Vector3(0.05, 0.2, 0.1), Vector3(-0.55, 0.95, 2.02), black)
+	_box(Vector3(0.05, 0.2, 0.1), Vector3(0.55, 0.95, 2.02), black)
+	# Exhaust + flame
+	var ex := MeshInstance3D.new()
+	var em := CylinderMesh.new()
+	em.top_radius = 0.055
+	em.bottom_radius = 0.055
+	em.height = 0.22
+	em.radial_segments = 8
+	ex.mesh = em
+	ex.material_override = chrome
+	ex.rotation.x = PI * 0.5
+	ex.position = Vector3(0.5, 0.3, 2.3)
+	body.add_child(ex)
+	flame = MeshInstance3D.new()
+	var fq := QuadMesh.new()
+	fq.size = Vector2(0.45, 0.45)
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fmat.albedo_texture = Fx.radial_texture()
+	fmat.albedo_color = Color(2.5, 1.2, 0.4)
+	fq.material = fmat
+	flame.mesh = fq
+	flame.position = Vector3(0.5, 0.32, 2.55)
+	flame.visible = false
+	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(flame)
+
+	# --- Wheels (not tilted with the body)
+	var tyre_mesh := CylinderMesh.new()
+	tyre_mesh.top_radius = 0.31
+	tyre_mesh.bottom_radius = 0.31
+	tyre_mesh.height = 0.22
+	tyre_mesh.radial_segments = 14
+	tyre_mesh.rings = 1
+	var rim_mesh := CylinderMesh.new()
+	rim_mesh.top_radius = 0.21
+	rim_mesh.bottom_radius = 0.21
+	rim_mesh.height = 0.225
+	rim_mesh.radial_segments = 10
+	rim_mesh.rings = 1
 	var tyre := Fx.lit(Color(0.02, 0.02, 0.02), 0.9)
+	var rim := StandardMaterial3D.new()
+	rim.albedo_color = Color(0.55, 0.42, 0.2)
+	rim.metallic = 0.9
+	rim.roughness = 0.3
+	var caliper := Fx.lit(Color(0.75, 0.05, 0.05), 0.5)
 	for i in 4:
 		var pivot := Node3D.new()
-		var x := -0.78 if i % 2 == 0 else 0.78
+		var x := -0.79 if i % 2 == 0 else 0.79
 		var z := -1.25 if i < 2 else 1.35
-		pivot.position = Vector3(x, 0.32, z)
+		pivot.position = Vector3(x, 0.31, z)
 		add_child(pivot)
 		var w := MeshInstance3D.new()
-		w.mesh = wheel_mesh
+		w.mesh = tyre_mesh
 		w.material_override = tyre
 		w.rotation.z = PI * 0.5
 		pivot.add_child(w)
+		var r := MeshInstance3D.new()
+		r.mesh = rim_mesh
+		r.material_override = rim
+		r.rotation.z = PI * 0.5
+		pivot.add_child(r)
+		var c := MeshInstance3D.new()
+		var cm := BoxMesh.new()
+		cm.size = Vector3(0.06, 0.12, 0.16)
+		c.mesh = cm
+		c.material_override = caliper
+		c.position = Vector3(-0.06 if x < 0.0 else 0.06, 0.12, 0.0)
+		pivot.add_child(c)
 		wheels.append(pivot)
 
 
@@ -81,6 +220,20 @@ func set_brake(on: bool) -> void:
 	tail_material.emission_energy_multiplier = 5.0 if on else _tail_idle
 
 
+func set_headlights(on: bool, delta: float) -> void:
+	var target := 1.3 if on else 0.0
+	_popup_angle = move_toward(_popup_angle, target, delta * 2.6)
+	for p in popups:
+		p.rotation.x = _popup_angle
+	head_material.emission_energy_multiplier = 4.0 * clampf(_popup_angle / 1.3, 0.0, 1.0)
+
+
+func show_flame(on: bool) -> void:
+	flame.visible = on
+	if on:
+		flame.scale = Vector3.ONE * randf_range(0.7, 1.3)
+
+
 func _box(size: Vector3, pos: Vector3, mat: Material) -> void:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -91,29 +244,107 @@ func _box(size: Vector3, pos: Vector3, mat: Material) -> void:
 	body.add_child(mi)
 
 
-## Box with a smaller top face – for the slanted cabin. Front is -Z.
-func _frustum(y0: float, y1: float, w0: float, zf0: float, zb0: float, w1: float, zf1: float, zb1: float) -> ArrayMesh:
-	var a := w0 * 0.5
-	var b := w1 * 0.5
-	var p: Array[Vector3] = [
-		Vector3(-a, y0, zf0), Vector3(a, y0, zf0), Vector3(a, y0, zb0), Vector3(-a, y0, zb0),
-		Vector3(-b, y1, zf1), Vector3(b, y1, zf1), Vector3(b, y1, zb1), Vector3(-b, y1, zb1),
+# ---------------------------------------------------------------------------
+# Mesh building
+
+func _hull_ring(s: Array) -> Array[Vector3]:
+	var z: float = s[0]
+	var hw: float = s[1]
+	var y0: float = s[2]
+	var y1: float = s[3]
+	var hgt := y1 - y0
+	return [
+		Vector3(-hw * 0.93, y0, z),
+		Vector3(-hw, y0 + hgt * 0.38, z),
+		Vector3(-hw * 0.975, y1 - hgt * 0.12, z),
+		Vector3(-hw * 0.84, y1, z),
+		Vector3(hw * 0.84, y1, z),
+		Vector3(hw * 0.975, y1 - hgt * 0.12, z),
+		Vector3(hw, y0 + hgt * 0.38, z),
+		Vector3(hw * 0.93, y0, z),
 	]
-	var faces := [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
-	var center := Vector3(0, (y0 + y1) * 0.5, (zf0 + zb0 + zf1 + zb1) * 0.25)
+
+
+func _hull_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for f in faces:
-		var q: Array[Vector3] = [p[f[0]], p[f[1]], p[f[2]], p[f[3]]]
-		var fc := (q[0] + q[1] + q[2] + q[3]) * 0.25
-		var outward := fc - center
-		var n := (q[1] - q[0]).cross(q[2] - q[0])
-		# Godot treats clockwise triangles as front faces.
-		if n.dot(outward) > 0.0:
-			q.reverse()
-			n = -n
-		var normal := -n.normalized()
-		for idx in [0, 1, 2, 0, 2, 3]:
-			st.set_normal(normal)
-			st.add_vertex(q[idx])
+	var rings: Array = []
+	for s in HULL:
+		rings.append(_hull_ring(s))
+	for i in range(rings.size() - 1):
+		var a: Array[Vector3] = rings[i]
+		var b: Array[Vector3] = rings[i + 1]
+		var c := Vector3(0, 0.5, (a[0].z + b[0].z) * 0.5)
+		for j in a.size():
+			var k := (j + 1) % a.size()
+			_quad(st, a[j], a[k], b[k], b[j], c)
+	# End caps
+	var front: Array[Vector3] = rings[0]
+	var rear: Array[Vector3] = rings[rings.size() - 1]
+	_cap(st, front, Vector3(0, 0, -1))
+	_cap(st, rear, Vector3(0, 0, 1))
 	return st.commit()
+
+
+func _cabin_mesh() -> ArrayMesh:
+	var glass := SurfaceTool.new()
+	glass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var roof := SurfaceTool.new()
+	roof.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: Array = []
+	for s in CABIN:
+		var z: float = s[0]
+		var hw: float = s[1]
+		var yb: float = s[2]
+		var yt: float = s[3]
+		rings.append([
+			Vector3(-hw, yb, z), Vector3(-hw * 0.8, yt, z),
+			Vector3(hw * 0.8, yt, z), Vector3(hw, yb, z),
+		])
+	for i in range(rings.size() - 1):
+		var a: Array = rings[i]
+		var b: Array = rings[i + 1]
+		var c := Vector3(0, 0.75, (a[0].z + b[0].z) * 0.5)
+		for j in 3:
+			# Middle top segment between the two roof stations is painted.
+			var target := roof if (i == 1 and j == 1) else glass
+			_quad(target, a[j], a[j + 1], b[j + 1], b[j], c)
+	var mesh := glass.commit()
+	roof.commit(mesh)
+	return mesh
+
+
+## Adds a quad with flat normal facing away from `inside`.
+## Godot treats clockwise triangles as front faces.
+func _quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, inside: Vector3) -> void:
+	var q: Array[Vector3] = [p0, p1, p2, p3]
+	var n := (q[1] - q[0]).cross(q[2] - q[0])
+	if n.length_squared() < 1e-10:
+		n = (q[2] - q[0]).cross(q[3] - q[0])
+	if n.length_squared() < 1e-10:
+		return
+	var fc := (q[0] + q[1] + q[2] + q[3]) * 0.25
+	if n.dot(fc - inside) > 0.0:
+		q.reverse()
+		n = -n
+	var normal := -n.normalized()
+	for idx in [0, 1, 2, 0, 2, 3]:
+		st.set_normal(normal)
+		st.add_vertex(q[idx])
+
+
+func _cap(st: SurfaceTool, ring: Array[Vector3], outward: Vector3) -> void:
+	var center := Vector3.ZERO
+	for p in ring:
+		center += p
+	center /= ring.size()
+	for j in ring.size():
+		var a := ring[j]
+		var b := ring[(j + 1) % ring.size()]
+		var n := (a - center).cross(b - center)
+		var tri: Array[Vector3] = [center, a, b]
+		if n.dot(outward) > 0.0:
+			tri = [center, b, a]
+		for p in tri:
+			st.set_normal(outward)
+			st.add_vertex(p)

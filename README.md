@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.0.0
+# Yoru 夜 – 1.1.0
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -14,6 +14,17 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
 
+## Újdonságok az 1.1.0-ban
+
+- Valódi dinamikus fények (utcai lámpák, neonok, automaták, fényszóró) és árnyékok, Forward+ renderer
+- Napszakváltás (1 játékóra = 45 mp): napkelte, nappal, naplemente, éjszaka, mozgó nap/hold-árnyékokkal
+- Véletlenszerűen váltakozó és keveredő időjárás: napos, felhős (mozgó felhőárnyékok), eső / zivatar
+  villámlással, köd, szél (ferde eső, repülő levelek, hajladozó fák)
+- Vizes út: sötétebb aszfalt, tócsák tükröződéssel, kisebb tapadás
+- Részletes autómodell: ívelt karosszéria, felnyíló lámpák, kerek hátsó lámpák, bronz felnik, szárny, kipufogóláng
+- Új motorhang: hengerenkénti égés-impulzusok, kipufogó-rezonancia, szívás, turbósípolás, lefúvató szelep,
+  durrogás gázelvételnél, gumicsikorgás, szél, eső, mennydörgés
+
 ## Irányítás
 
 | | Érintés | Kontroller | Billentyűzet |
@@ -23,6 +34,8 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 | Fék / tolatás | FÉK (álló helyzetben tolat) | LT / X | S / ↓ |
 | Kézifék | KÉZIFÉK | B / RB | Space |
 | Vissza az útra | ÚJRA | Y / Back | R |
+| +1 óra (teszt) | – | – | T |
+| Következő időjárás (teszt) | – | – | Y |
 
 Ha kontroller csatlakozik, az érintőgombok eltűnnek.
 

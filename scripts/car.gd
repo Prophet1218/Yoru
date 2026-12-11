@@ -4,6 +4,9 @@ extends CharacterBody3D
 ## the XZ plane; forward is -Z (heading = rotation.y).
 
 signal crashed(impact: float)
+signal backfire
+signal blow_off
+signal shifted
 
 const CarModel := preload("res://scripts/car_model.gd")
 const Fx := preload("res://scripts/fx.gd")
@@ -34,6 +37,9 @@ const STEER_ASSIST := 0.8
 const SUBSTEPS := 4
 
 var skids: Node = null
+var grip_scale := 1.0 # lowered on wet roads
+var lights_on := true
+var wind := Vector3.ZERO
 
 # Inputs (set by main.gd every physics frame)
 var in_throttle := 0.0
@@ -55,6 +61,13 @@ var braking := false
 var rear_slip := 0.0
 var front_slip := 0.0
 var wheelspin := false
+var boost := 0.0 # turbo boost 0..1
+
+var _recent_load := 0.0
+var _flame_t := 0.0
+var _head_spot: SpotLight3D
+var _tail_light: OmniLight3D
+var _glow_light: OmniLight3D
 
 var _brake_input := 0.0
 var _long_accel := 0.0
@@ -79,19 +92,29 @@ func _ready() -> void:
 	add_child(_model)
 	_model.build(Color(0.07, 0.2, 0.85))
 
-	var underglow := Fx.make_pool(Fx.scaled(Color(0.2, 0.85, 1.0), 0.6), Vector2(3.2, 6.0))
-	underglow.position.y = 0.14
-	add_child(underglow)
-	var beam := Fx.make_pool(Fx.scaled(Color(1.0, 0.9, 0.7), 0.4), Vector2(7.0, 16.0))
-	beam.position = Vector3(0, 0.14, -9.5)
-	add_child(beam)
+	_head_spot = SpotLight3D.new()
+	_head_spot.position = Vector3(0, 0.75, -2.35)
+	_head_spot.rotation_degrees = Vector3(-11.0, 0.0, 0.0)
+	_head_spot.spot_angle = 34.0
+	_head_spot.spot_range = 34.0
+	_head_spot.light_energy = 6.0
+	_head_spot.light_color = Color(1.0, 0.95, 0.85)
+	_head_spot.shadow_enabled = true
+	add_child(_head_spot)
 
-	var top_light := OmniLight3D.new()
-	top_light.light_color = Color(0.75, 0.8, 1.0)
-	top_light.light_energy = 0.8
-	top_light.omni_range = 7.0
-	top_light.position = Vector3(0, 3.5, 0)
-	add_child(top_light)
+	_tail_light = OmniLight3D.new()
+	_tail_light.position = Vector3(0, 0.6, 2.7)
+	_tail_light.omni_range = 4.0
+	_tail_light.light_color = Color(1.0, 0.1, 0.1)
+	_tail_light.light_energy = 0.6
+	add_child(_tail_light)
+
+	_glow_light = OmniLight3D.new()
+	_glow_light.position = Vector3(0, 0.12, 0)
+	_glow_light.omni_range = 4.2
+	_glow_light.light_color = Color(0.2, 0.85, 1.0)
+	_glow_light.light_energy = 2.0
+	add_child(_glow_light)
 
 	_smoke.append(_make_smoke(Vector3(-0.78, 0.25, 1.35)))
 	_smoke.append(_make_smoke(Vector3(0.78, 0.25, 1.35)))
@@ -110,6 +133,12 @@ func reset_to(pos: Vector3, new_heading: float) -> void:
 		for i in 4:
 			skids.mark(i, Vector3.ZERO, false)
 	reset_physics_interpolation()
+
+
+func _pop() -> void:
+	_flame_t = 0.07
+	_model.show_flame(true)
+	backfire.emit()
 
 
 func rpm_fraction() -> float:
@@ -166,12 +195,29 @@ func _update_controls(delta: float) -> void:
 		if rpm > 7150.0 and gear < GEARS.size() and not wheelspin:
 			gear += 1
 			_shift_timer = 0.2
+			shifted.emit()
+			if throttle > 0.8 and randf() < 0.6:
+				_pop()
 		elif gear > 1 and rpm < 3200.0:
 			var lower: float = GEARS[gear - 2]
 			var current: float = GEARS[gear - 1]
 			if rpm * lower / current < 6800.0:
 				gear -= 1
 				_shift_timer = 0.15
+
+	# Turbo: spools with load and rpm, dumps through the blow-off valve on lift
+	var boost_target := throttle * clampf((rpm - 2600.0) / 3000.0, 0.0, 1.0)
+	if boost_target > boost:
+		boost = move_toward(boost, boost_target, delta * 1.1)
+	else:
+		if boost > 0.55 and throttle < 0.1:
+			blow_off.emit()
+			boost = 0.0
+		boost = move_toward(boost, boost_target, delta * 3.0)
+	# Overrun pops after a hard pull
+	_recent_load = maxf(_recent_load - delta * 0.7, throttle)
+	if throttle < 0.05 and rpm > 3800.0 and _recent_load > 0.5 and randf() < delta * 7.0:
+		_pop()
 
 	# Steering: less lock at speed + automatic countersteer while sliding.
 	var speed_factor := lerpf(1.0, 0.36, clampf(speed / 45.0, 0.0, 1.0))
@@ -231,15 +277,15 @@ func _integrate(h: float) -> void:
 		rpm = maxf(wheel_rpm, launch)
 	rpm = clampf(rpm, IDLE_RPM, REDLINE + 150.0)
 
-	var torque := _torque(rpm) * throttle_effective
+	var torque := _torque(rpm) * throttle_effective * (0.72 + 0.28 * boost)
 	if rpm >= REDLINE or _shift_timer > 0.0 or in_handbrake:
 		torque = 0.0
 	var drive := torque * ratio * EFFICIENCY / WHEEL_RADIUS
 	if gear < 0:
 		drive = -drive
 
-	var cap_f := MU_FRONT * fz_f
-	var cap_r := MU_REAR * fz_r
+	var cap_f := MU_FRONT * grip_scale * fz_f
+	var cap_r := MU_REAR * grip_scale * fz_r
 	var fx_r := drive
 	wheelspin = false
 	if absf(drive) > cap_r * 0.92:
@@ -290,6 +336,17 @@ func _update_effects(delta: float) -> void:
 	_model.set_steer(steer_angle)
 	_model.set_lean(clampf(_lat_accel * 0.007, -0.08, 0.08), clampf(_long_accel * 0.006, -0.05, 0.05), delta)
 	_model.set_brake(braking or in_handbrake)
+	_model.set_headlights(lights_on, delta)
+	var lamp := clampf(_model._popup_angle / 1.3, 0.0, 1.0)
+	_head_spot.visible = lamp > 0.05
+	_head_spot.light_energy = 6.0 * lamp
+	_glow_light.visible = lights_on
+	_tail_light.light_energy = 2.2 if (braking or in_handbrake) else (0.6 if lights_on else 0.0)
+	if _flame_t > 0.0:
+		_flame_t -= delta
+		_model.show_flame(_flame_t > 0.0)
+	for s in _smoke:
+		s.gravity = Vector3(wind.x * 3.0, 0.5, wind.z * 3.0)
 	var smoking := rear_slip > 0.35 and (speed > 2.0 or wheelspin)
 	for s in _smoke:
 		s.emitting = smoking
