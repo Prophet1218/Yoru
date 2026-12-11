@@ -118,6 +118,8 @@ var _night_lights: Array[Light3D] = []
 var _shadowed: Array[SpotLight3D] = []
 var _blinkers: Array[StandardMaterial3D] = []
 var _night := -1.0
+var _lights_on := false
+var _light_focus := Vector3.ZERO
 var _wet := -1.0
 var _base_rough := {}
 var _base_albedo := {}
@@ -338,6 +340,8 @@ func label(text: String, pos: Vector3, yaw: float, col: Color, pixel: float = 0.
 	lab.double_sided = false
 	lab.outline_size = 0
 	lab.transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+	lab.visibility_range_end = 90.0
+	lab.visibility_range_end_margin = 10.0
 	add_child(lab)
 	var d := {"label": lab, "col": col, "flicker": flicker, "t": _rng.randf_range(0.5, 5.0), "dim": false}
 	_labels.append(d)
@@ -842,7 +846,33 @@ func _compute_trims() -> void:
 		for ij in EXITS:
 			if _node_index.get(ij, -1) == ni:
 				is_exit = true
-		node_trim.append(12.0 if is_exit else clampf(t, 8.0, 18.0))
+		node_trim.append(12.0 if is_exit else clampf(t, 8.0, 15.0))
+
+
+## Junction size towards one street: never more than 45% of the street, so short
+## streets between two junctions don't vanish.
+func trim_of(ni: int, ei: int) -> float:
+	if ei < 0:
+		return node_trim[ni]
+	return minf(node_trim[ni], float(edges[ei]["len"]) * 0.45)
+
+
+## Where an arm of junction ni ends: [point, outward direction, trim].
+func _arm_end(ni: int, arm: Array) -> Array:
+	var ei: int = arm[2]
+	var t := trim_of(ni, ei)
+	if ei < 0:
+		var u: Vector3 = arm[0]
+		return [nodes[ni] + u * t, u, t]
+	var e: Dictionary = edges[ei]
+	var es: PackedVector3Array = e["s"]
+	var from_a: bool = e["a"] == ni
+	var idx := _trim_index(es, from_a, t)
+	var nxt := clampi(idx + (1 if from_a else -1), 0, es.size() - 1)
+	var prv := clampi(idx - (1 if from_a else -1), 0, es.size() - 1)
+	var u := es[nxt] - es[prv]
+	u.y = 0.0
+	return [es[idx], u.normalized(), t]
 
 
 func _trim_index(s: PackedVector3Array, from_start: bool, dist: float) -> int:
@@ -888,10 +918,11 @@ func _build_roads() -> void:
 		var ib: int = e["b"]
 		var na: Vector3 = nodes[ia]
 		var nb: Vector3 = nodes[ib]
-		var ta: float = node_trim[ia]
-		var tb: float = node_trim[ib]
-		var i0 := _trim_index(s, true, ta)
-		var i1 := _trim_index(s, false, tb)
+		var ta: float = trim_of(ia, edges.find(e))
+		var tb: float = trim_of(ib, edges.find(e))
+		# The street runs 2.5 m into each junction surface so no seam shows
+		var i0 := _trim_index(s, true, maxf(ta - 2.5, 0.0))
+		var i1 := _trim_index(s, false, maxf(tb - 2.5, 0.0))
 		if i1 - i0 >= 1:
 			Districts.ribbon(self, s.slice(i0, i1 + 1), ROAD_W, 2, false, 0.017)
 		for p in s:
@@ -922,7 +953,7 @@ func _build_roads() -> void:
 			var node: int = ia if end == 0 else ib
 			if not node_signal[node]:
 				continue
-			var idx := _trim_index(s, end == 0, node_trim[node] + 1.6)
+			var idx := _trim_index(s, end == 0, (ta if end == 0 else tb) + 1.6)
 			var t := Districts.tangent(s, idx, false)
 			if end == 1:
 				t = -t # outward from the node
@@ -968,22 +999,24 @@ func _build_roads() -> void:
 func _junction(ni: int) -> void:
 	var c := nodes[ni]
 	var arms := _node_arms(ni)
-	var trim: float = node_trim[ni]
+	var ends := []
+	for arm in arms:
+		ends.append(_arm_end(ni, arm))
 	var poly := PackedVector3Array()
 	var n := arms.size()
 	for k in n:
-		var ua: Vector3 = arms[k][0]
+		var ua: Vector3 = ends[k][1]
 		var ha: float = arms[k][1]
 		var la := _left(ua)
-		var pa := c + ua * trim
+		var pa: Vector3 = ends[k][0]
 		poly.append(pa + la * ha)
 		poly.append(pa - la * ha)
 		if n < 2:
 			continue
-		var ub: Vector3 = arms[(k + 1) % n][0]
+		var ub: Vector3 = ends[(k + 1) % n][1]
 		var hb: float = arms[(k + 1) % n][1]
 		var lb := _left(ub)
-		var pb := c + ub * trim
+		var pb: Vector3 = ends[(k + 1) % n][0]
 		var d := wrapf(atan2(ub.z, ub.x) - atan2(ua.z, ua.x), 0.0, TAU)
 		if d > PI - 0.25:
 			continue
@@ -1754,13 +1787,12 @@ func set_night(n: float) -> void:
 	if absf(n - _night) < 0.01:
 		return
 	_night = n
-	var on := n > 0.03
+	_lights_on = n > 0.03
 	for l in _lamps:
-		l.visible = on
 		l.light_energy = float(l.get_meta("energy")) * n
 	for l in _night_lights:
-		l.visible = on
 		l.light_energy = float(l.get_meta("energy")) * n
+	cull_lights(_light_focus)
 	for key in ["lamp", "lamp_cool", "sodium"]:
 		(_mats[key] as StandardMaterial3D).emission_energy_multiplier = lerpf(0.0, 4.0, n)
 	(_mats["lantern"] as StandardMaterial3D).emission_energy_multiplier = lerpf(0.2, 3.0, n)
@@ -1787,6 +1819,16 @@ func set_wetness(w: float) -> void:
 		var ba: Color = _base_albedo[key]
 		m.roughness = lerpf(br, 0.12, w * 0.9)
 		m.albedo_color = ba * lerpf(1.0, 0.62, w)
+
+
+## Only lights near the camera are switched on (hundreds of lamps exist on the island).
+func cull_lights(focus: Vector3, radius: float = 80.0) -> void:
+	_light_focus = focus
+	var r2 := radius * radius
+	for l in _lamps:
+		l.visible = _lights_on and l.position.distance_squared_to(focus) < r2
+	for l in _night_lights:
+		l.visible = _lights_on and l.position.distance_squared_to(focus) < r2
 
 
 func update_shadows(focus: Vector3, count: int = 4) -> void:

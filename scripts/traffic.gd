@@ -87,8 +87,8 @@ func _build_signals() -> void:
 		if not _city.node_signal[ni]:
 			continue
 		var g: int = ni % 4
-		var trim: float = _city.node_trim[ni]
 		for ei in _city.node_edges[ni]:
+			var trim: float = _city.trim_of(ni, ei)
 			var e: Dictionary = _city.edges[ei]
 			var s: PackedVector3Array = e["s"]
 			var from_a: bool = e["a"] == ni
@@ -245,7 +245,7 @@ func _spawn_city_car() -> void:
 	car["fw"] = _rng.randf() < 0.5
 	car["mode"] = "straight"
 	var e0: Dictionary = _city.edges[ei]
-	var tmax: float = maxf(float(_city.node_trim[e0["a"]]), float(_city.node_trim[e0["b"]]))
+	var tmax: float = maxf(_city.trim_of(e0["a"], ei), _city.trim_of(e0["b"], ei))
 	var lo: float = tmax + 2.0
 	var hi: float = length - tmax - 6.0
 	if hi <= lo:
@@ -283,7 +283,7 @@ func _start_turn(car: Dictionary) -> void:
 	var ne: int = options[_rng.randi() % options.size()]
 	var e2: Dictionary = _city.edges[ne]
 	var fw2: bool = e2["a"] == node
-	var start := float(_city.node_trim[node]) + 2.0
+	var start: float = _city.trim_of(node, ne) + 2.0
 	var r := _edge_at(e2, start, fw2)
 	var t2: Vector3 = r[1]
 	var exit := (r[0] as Vector3) + _left(t2) * LANE
@@ -344,7 +344,7 @@ func _update_city_car(car: Dictionary, delta: float) -> void:
 	var target := 12.0
 	if car["mode"] == "straight":
 		var e: Dictionary = _city.edges[car["e"]]
-		var stop: float = float(e["len"]) - float(_city.node_trim[_end_node(car)]) - 4.8
+		var stop: float = float(e["len"]) - _city.trim_of(_end_node(car), car["e"]) - 4.8
 		var remaining: float = stop - float(car["s"])
 		var ph := light_for(_end_node(car), car["fwd"])
 		if ph == 2 or (ph == 1 and remaining > 6.0):
@@ -361,7 +361,7 @@ func _update_city_car(car: Dictionary, delta: float) -> void:
 	if car["mode"] == "straight":
 		car["s"] = float(car["s"]) + v * delta
 		var e: Dictionary = _city.edges[car["e"]]
-		if float(car["s"]) >= float(e["len"]) - float(_city.node_trim[_end_node(car)]) - 4.8:
+		if float(car["s"]) >= float(e["len"]) - _city.trim_of(_end_node(car), car["e"]) - 4.8:
 			_start_turn(car)
 		else:
 			_update_pos(car)
@@ -374,7 +374,7 @@ func _update_city_car(car: Dictionary, delta: float) -> void:
 			var jn := _end_node(car)
 			car["e"] = car["next_e"]
 			car["fw"] = car["next_fw"]
-			car["s"] = float(_city.node_trim[jn]) + 2.0
+			car["s"] = _city.trim_of(jn, car["e"]) + 2.0
 			car["mode"] = "straight"
 			_update_pos(car)
 	car["braking"] = braking or v < 0.2

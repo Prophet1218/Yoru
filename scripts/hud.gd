@@ -15,6 +15,7 @@ var _speed: Label
 var _unit: Label
 var _clock: Label
 var _fps: Label
+var _stats := false
 var _rpm := 0.0
 var _drift_alpha := 0.0
 var _popup_t := 0.0
@@ -70,13 +71,22 @@ func _layout() -> void:
 	_clock.position = Vector2(w - 528, 310)
 	_clock.size = Vector2(500, 28)
 	_fps.position = Vector2(28, 76)
-	_fps.size = Vector2(200, 20)
+	_fps.size = Vector2(420, 20 if not _stats else 120)
 
 
 func update_from(car, drift, best: int, delta: float, atmo = null) -> void:
 	if atmo:
 		_clock.text = "%s   %s" % [atmo.weather_text(), atmo.clock_text()]
-	_fps.text = "%d FPS" % Engine.get_frames_per_second()
+	if _stats:
+		_fps.text = "%d FPS  ·  képkocka %.1f ms\nfizika %.1f ms\nrajzolás: %d hívás, %d objektum\n%dk háromszög  ·  %d node" % [
+			Engine.get_frames_per_second(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+			Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000.0,
+			Performance.get_monitor(Performance.OBJECT_NODE_COUNT)]
+	else:
+		_fps.text = "%d FPS" % Engine.get_frames_per_second()
 	_speed.text = str(int(car.speed * 3.6))
 	var g: String = "R" if car.gear < 0 else str(car.gear)
 	_unit.text = "%s   ·   km/h" % g
@@ -129,3 +139,16 @@ func _draw() -> void:
 			var f := float(i) / segs
 			col = CYAN if f < 0.7 else (PINK if f < 0.88 else RED)
 		draw_rect(Rect2(x0 + i * seg_w + 1.0, y, seg_w - 2.0, 10.0), col)
+
+
+## Tap the FPS counter (or press F3) for frame-time and draw statistics.
+func _input(event: InputEvent) -> void:
+	var toggle := false
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F3:
+		toggle = true
+	elif event is InputEventScreenTouch and event.pressed:
+		var r := Rect2(_fps.global_position - Vector2(16, 30), Vector2(230, 64))
+		toggle = r.has_point(event.position)
+	if toggle:
+		_stats = not _stats
+		_fps.size = Vector2(420, 120 if _stats else 20)

@@ -61,7 +61,7 @@ func setup(environment: Environment) -> void:
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 340.0
+	sun.directional_shadow_max_distance = 110.0
 	sun.shadow_blur = 1.5
 	add_child(sun)
 

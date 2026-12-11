@@ -49,10 +49,13 @@ var _shadow_timer := 0.0
 func _ready() -> void:
 	_setup_input()
 	DisplayServer.screen_set_keep_on(true)
+	if OS.has_feature("mobile"):
+		# A steady 60 is smoother than a jumpy 60-80 on a 120 Hz screen
+		Engine.max_fps = 60
 
 	viewport = SubViewport.new()
 	viewport.msaa_3d = Viewport.MSAA_DISABLED
-	viewport.positional_shadow_atlas_size = 4096
+	viewport.positional_shadow_atlas_size = 2048 if OS.has_feature("mobile") else 4096
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(viewport)
 	_view = TextureRect.new()
@@ -98,8 +101,8 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	cam.fov = _fov_for(_cam_size)
-	cam.near = 120.0
-	cam.far = 340.0
+	cam.near = 20.0
+	cam.far = 520.0
 	cam.rotation_degrees = Vector3(CAM_PITCH, CAM_YAW, 0.0)
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	world.add_child(cam)
@@ -151,12 +154,12 @@ func _setup_environment() -> void:
 	env.set_glow_level(3, 0.5)
 	env.set_glow_level(4, 0.3)
 	# Wet-road reflections + contact shadows
-	env.ssr_enabled = true
+	env.ssr_enabled = not OS.has_feature("mobile")
 	env.ssr_max_steps = 56
 	env.ssr_fade_in = 0.1
 	env.ssr_fade_out = 1.5
 	env.ssr_depth_tolerance = 0.4
-	env.ssao_enabled = true
+	env.ssao_enabled = not OS.has_feature("mobile")
 	env.ssao_radius = 1.2
 	env.ssao_intensity = 1.6
 	env.adjustment_enabled = true
@@ -270,7 +273,8 @@ func _process(delta: float) -> void:
 	_shadow_timer -= delta
 	if _shadow_timer <= 0.0:
 		_shadow_timer = 0.3
-		city.update_shadows(p)
+		city.update_shadows(p, 2 if OS.has_feature("mobile") else 4)
+		city.cull_lights(p)
 
 	engine.rpm = car.rpm
 	engine.throttle = car.throttle_effective

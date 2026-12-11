@@ -200,14 +200,28 @@ func _ring_point(r: Rect2, t: float) -> Array:
 	return [Vector2(r.position.x, r.end.y - t), Vector2(0, -1)]
 
 
-func _process(delta: float) -> void:
+var _frame := 0
+
+
+func _process(frame_delta: float) -> void:
 	if _player == null:
 		return
+	_frame += 1
 	var pp: Vector3 = _player.global_position
 	var player_speed: float = _player.speed
 	var drifting: bool = _player.rear_slip > 0.4 and player_speed > 6.0
+	var pi := 0
 	for p in _peds:
+		pi += 1
 		var node: Node3D = p["node"]
+		# Far away walkers update every 8th frame only
+		var acc: float = float(p.get("acc", 0.0)) + frame_delta
+		var far := absf(node.position.x - pp.x) + absf(node.position.z - pp.z) > 140.0
+		if far and (pi + _frame) % 8 != 0:
+			p["acc"] = acc
+			continue
+		p["acc"] = 0.0
+		var delta: float = minf(acc, 0.5)
 		var umb: MeshInstance3D = p["umb"]
 		umb.visible = rain > float(p["umb_at"])
 		if p["static"]:

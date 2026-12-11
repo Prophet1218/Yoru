@@ -9,6 +9,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 global uniform float wetness;
 global uniform float cloud_shadow;
 global uniform vec2 cloud_offset;
+global uniform vec3 car_pos;
 
 uniform float extent = 360.0;
 uniform vec4 zone = vec4(-300.0, -170.0, 820.0, 470.0); // flat city/loop area
@@ -24,6 +25,18 @@ void vertex() {
 void fragment() {
 	vec2 p = wpos.xz;
 	float y = wpos.y;
+	// Hillsides between the camera and the car get a dithered see-through hole
+	if (y > car_pos.y + 2.5) {
+		vec3 to_cam = normalize(CAMERA_POSITION_WORLD - car_pos);
+		vec3 v = wpos - car_pos;
+		float t = dot(v, to_cam);
+		if (t > 3.0) {
+			float d = length(v - to_cam * t);
+			if (bayer4(FRAGCOORD.xy) < (1.0 - smoothstep(6.0, 11.0, d)) * 0.85) {
+				discard;
+			}
+		}
+	}
 	bool city = p.x > -24.0 && p.y > -24.0 && p.x < extent + 24.0 && p.y < extent + 24.0;
 	bool in_zone = p.x > zone.x && p.y > zone.y && p.x < zone.z && p.y < zone.w;
 	float n = fbm(p * 0.35);

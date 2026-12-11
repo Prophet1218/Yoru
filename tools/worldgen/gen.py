@@ -444,8 +444,14 @@ def main(preview=None):
         for b in r["bridges"]:
             ok[b[0]:b[1] + 1] = False
         mask[iz[ok], ix[ok]] = False
-        road_h[iz[ok], ix[ok]] = s[ok, 1]
-        road_w[iz[ok], ix[ok]] = r["width"] * 0.5
+        cur = np.where(np.isnan(road_h[iz[ok], ix[ok]]), np.inf, road_h[iz[ok], ix[ok]])
+        road_h[iz[ok], ix[ok]] = np.inf
+        np.minimum.at(road_h, (iz[ok], ix[ok]), np.minimum(cur, s[ok, 1]))
+        road_w[iz[ok], ix[ok]] = np.maximum(road_w[iz[ok], ix[ok]], r["width"] * 0.5)
+    # lowest road height around each road cell (conservative: ground never above the road)
+    rfill = np.where(np.isnan(road_h), np.inf, road_h)
+    rmin = ndimage.minimum_filter(rfill, size=3)
+    road_h = np.where(np.isnan(road_h), np.nan, np.where(np.isinf(rmin), road_h, rmin))
     dist, (ii, jj) = ndimage.distance_transform_edt(mask, sampling=STEP, return_indices=True)
     rh = road_h[ii, jj]; hw = road_w[ii, jj]
     # Roads cut and fill: within the shoulder the ground sits just under the road,
@@ -455,9 +461,18 @@ def main(preview=None):
     lo = rh - 0.35 - SLOPE * dd
     hi = rh - 0.35 + SLOPE * dd
     Hc = np.clip(Hf, lo, hi)
+    # Smooth the cut/fill slopes (removes the stair steps of the 8 m grid), then make
+    # sure the ground under every road stays just below its surface.
+    near_rd = dist < hw + 60.0
+    Hs = ndimage.gaussian_filter(np.where(np.isnan(Hc), Hf, Hc), 1.2)
+    Hc = np.where(near_rd & ~np.isnan(rh), Hs, Hc)
+    on_rd = (dist <= hw + 11.5) & ~np.isnan(rh)
+    Hc = np.where(on_rd, np.minimum(Hc, rh - 0.3), Hc)
+    Hc = np.where(on_rd & (dist <= hw + 2.0), rh - 0.35, Hc)
     zw = smoothstep(0.0, 0.15, fz)
     H = Hf * (1 - zw) + Hc * zw
-    H = np.where(np.isnan(H), Hf, H).astype(np.float32)
+    H = np.where(np.isnan(H), Hf, H)
+    H = np.where(on_rd & (fz > 0.0), np.minimum(H, rh - 0.3), H).astype(np.float32)
     H.tofile("world/terrain.bin")
     # Beach mask (vertex colour): land within ~30 m of the sea, low, outside the flat zone
     sea_m = H < -0.3

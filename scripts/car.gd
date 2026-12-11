@@ -113,18 +113,25 @@ var _ground_s := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _comp := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _fz := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _smoke: Array[CPUParticles3D] = []
+var _sparks: CPUParticles3D
+var _wall_n := Vector2.ZERO
+var _wall_t := 0.0
 
 
 func _ready() -> void:
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	safe_margin = 0.02
 
+	# A capsule along the car: rotating next to a wall doesn't wedge a corner into it
 	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(1.74, 1.0, 4.40)
-	shape.shape = box
-	shape.position = Vector3(0, 0.6, 0)
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.88
+	cap.height = 4.5
+	shape.shape = cap
+	shape.position = Vector3(0, 0.75, 0)
+	shape.rotation_degrees = Vector3(90, 0, 0)
 	add_child(shape)
+	_sparks = _make_sparks()
 
 	_model = CarModel.new()
 	add_child(_model)
@@ -208,12 +215,37 @@ func _physics_process(delta: float) -> void:
 	vel2 = Vector2(velocity.x, velocity.z)
 	position.y = base_y
 	rotation = Vector3(0.0, heading, 0.0)
-	if get_slide_collision_count() > 0:
-		var impact := (before - vel2).length()
-		if impact > 1.0:
-			yaw_rate *= 0.7
-		if impact > 3.0:
-			crashed.emit(impact)
+	_wall_t = maxf(_wall_t - delta, 0.0)
+	var scraping := false
+	var hits := get_slide_collision_count()
+	if hits > 0:
+		var n := Vector2.ZERO
+		var cp := Vector3.ZERO
+		for i in hits:
+			var c := get_slide_collision(i)
+			var cn := c.get_normal()
+			n += Vector2(cn.x, cn.z)
+			cp = c.get_position()
+		if n.length() > 0.01:
+			n = n.normalized()
+			_wall_n = n
+			_wall_t = 0.12
+			var vin := before.dot(n) # < 0: moving into the wall
+			var vt := before - n * vin
+			if vin < -2.5:
+				# real impact: lose speed, small bounce, settle the rotation
+				var impact := -vin
+				vel2 = vt * clampf(1.0 - impact * 0.05, 0.4, 0.95) + n * impact * 0.18
+				yaw_rate *= 0.45
+				if impact > 3.0:
+					crashed.emit(impact)
+			else:
+				# scraping along: no bounce, friction along the wall
+				vel2 = vt.move_toward(Vector2.ZERO, 6.0 * delta)
+			if vt.length() > 3.0:
+				scraping = true
+				_sparks.global_position = cp + Vector3(0, 0.3, 0)
+	_sparks.emitting = scraping
 	speed = vel2.length()
 	_update_effects(delta)
 
@@ -433,6 +465,14 @@ func _integrate(h: float) -> void:
 		f_drag -= vel2 / spd * minf(ROLL_RESIST, spd * 400.0)
 
 	var accel := (f_front + f_rear + f_drag) / MASS
+	# Pushing against a wall: the tyres can't drive the car through it (the engine just revs)
+	if _wall_t > 0.0:
+		var an := accel.dot(_wall_n)
+		if an < 0.0:
+			accel -= _wall_n * an
+		if fwd.dot(_wall_n) < -0.5 and throttle_effective > 0.2:
+			wheelspin = true
+			accel -= fwd * maxf(accel.dot(fwd), 0.0) * clampf(-fwd.dot(_wall_n), 0.0, 1.0)
 	vel2 += accel * h
 	var yaw_torque := (rel_f.y * f_front.x - rel_f.x * f_front.y) + (rel_r.y * f_rear.x - rel_r.x * f_rear.y)
 	yaw_rate += yaw_torque / INERTIA * h
@@ -503,6 +543,30 @@ func _update_effects(delta: float) -> void:
 		skids.mark(1, to_global(Vector3(0.8, 0, 1.37)), rear_on)
 		skids.mark(2, to_global(Vector3(-0.8, 0, -1.3)), front_on)
 		skids.mark(3, to_global(Vector3(0.8, 0, -1.3)), front_on)
+
+
+func _make_sparks() -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = 40
+	p.lifetime = 0.35
+	p.local_coords = false
+	p.emitting = false
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(3.0, 1.6, 0.4)
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	var q := QuadMesh.new()
+	q.size = Vector2(0.07, 0.07)
+	q.material = m
+	p.mesh = q
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 80.0
+	p.initial_velocity_min = 2.0
+	p.initial_velocity_max = 6.0
+	p.gravity = Vector3(0, -12, 0)
+	p.top_level = true
+	add_child(p)
+	return p
 
 
 func _make_smoke(pos: Vector3) -> CPUParticles3D:
