@@ -20,24 +20,30 @@ const LOOP_PTS := [
 	Vector2(-235, 180), Vector2(-228, 360), Vector2(-170, 418), Vector2(-80, 425),
 ]
 const TOUGE_PTS := [
-	Vector2(367, 60), Vector2(430, 60), Vector2(470, 40), Vector2(520, 0), Vector2(580, -20),
+	Vector2(360, 60), Vector2(430, 60), Vector2(470, 40), Vector2(520, 0), Vector2(580, -20),
 	Vector2(640, 10), Vector2(660, 60), Vector2(620, 95), Vector2(560, 90), Vector2(520, 120),
 	Vector2(540, 165), Vector2(610, 160), Vector2(680, 190), Vector2(690, 250), Vector2(640, 280),
-	Vector2(580, 250), Vector2(520, 250), Vector2(470, 280), Vector2(430, 300), Vector2(367, 300),
+	Vector2(580, 250), Vector2(520, 250), Vector2(470, 280), Vector2(430, 300), Vector2(360, 300),
 ]
 const GANTRY_TEXT := ["湾岸線 東京", "横浜 15km", "出口 1km", "首都高 C1", "大黒 PA", "羽田 空港", "峠 方面", "港 出口"]
 
 
-static func build(c) -> void:
-	_water(c)
-	var loop := _loop(c)
+static var _loop_s := PackedVector3Array()
+
+
+## Roads first, so city buildings can avoid them.
+static func build_roads(c) -> void:
+	_loop_s = _loop(c)
 	_touge(c)
-	_connectors(c, loop)
+	_connectors(c, _loop_s)
+
+
+static func build_rest(c) -> void:
+	_water(c)
 	_plaza(c)
 	_port(c)
-	_walls(c)
 	_viaduct(c)
-	_scenery(c, loop)
+	_scenery(c, _loop_s)
 
 
 # ===========================================================================
@@ -129,6 +135,7 @@ static func ribbon(c, s: PackedVector3Array, width: float, mode: int, closed: bo
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	c.add_child(mi)
 	c.register_road(s, hw)
+	c.map_roads.append([s, width])
 
 
 static func edge(s: PackedVector3Array, i: int, closed: bool, side: float, off: float) -> Vector3:
@@ -295,10 +302,10 @@ static func _touge(c) -> void:
 
 static func _connectors(c, loop: PackedVector3Array) -> void:
 	var defs := [
-		[Vector2(60, 367), Vector2(60, 426), true],
-		[Vector2(300, 367), Vector2(300, 426), true],
-		[Vector2(180, -7), Vector2(180, -99), true],
-		[Vector2(-7, 180), Vector2(-40, 180), false],
+		[Vector2(60, 360), Vector2(60, 426), true],
+		[Vector2(300, 360), Vector2(300, 426), true],
+		[Vector2(180, 0), Vector2(180, -99), true],
+		[Vector2(0, 180), Vector2(-40, 180), false],
 		[Vector2(-170, 180), Vector2(-233, 180), true],
 		[Vector2(0, 446), Vector2(0, 425), true],
 	]
@@ -369,6 +376,11 @@ static func _plaza(c) -> void:
 	for k in 4:
 		_cone(c, Vector3(x1 - 25.0, 0.0, z1 - 30.0 + k * 3.0))
 		_cone(c, Vector3(x1 - 14.0, 0.0, z1 - 30.0 + k * 3.0))
+	# Kickers (jump ramps) and a wave section
+	for k in 2:
+		var rp := Vector3(x0 + 30.0 + k * 50.0, 0.0, z1 - 20.0)
+		_ramp(c, rp, Vector3(1, 0, 0), 2.6, 7.0, 0.9)
+	_waves(c, Vector3(x0 + 70.0, 0.0, z0 + 40.0), Vector3(0, 0, 1), 3.0, 24.0, 0.28, 7)
 	# Spectators behind the walls
 	var sx := x0 + 6.0
 	while sx < x1 - 6.0:
@@ -378,6 +390,27 @@ static func _plaza(c) -> void:
 			c.spectators.append([Vector3(sx, 0.0, z0 - 2.0 - c._rng.randf() * 2.0), PI])
 		sx += 2.2
 	c.walk_rings.append(Rect2(x0 - 4.0, z0 - 4.0, r.size.x + 8.0, r.size.y + 8.0))
+
+
+## Jump ramp: rises along `axis`, drops off at the end.
+static func _ramp(c, pos: Vector3, axis: Vector3, half_width: float, length: float, height: float) -> void:
+	var yaw := atan2(axis.x, axis.z)
+	var pitch := atan2(height, length)
+	var slope := sqrt(length * length + height * height)
+	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * Basis.from_scale(Vector3(half_width * 2.0, 0.25, slope))
+	c.add_box_xf("ramp", Transform3D(basis, pos + Vector3(0, height * 0.5 - 0.1, 0)))
+	c.add_box("bump_y", pos + axis * (length * 0.5) + Vector3(0, height * 0.5, 0), Vector3(half_width * 2.0, height, 0.2), yaw)
+	c.add_feature(pos, axis, half_width, length, height, 1)
+
+
+static func _waves(c, pos: Vector3, axis: Vector3, half_width: float, length: float, height: float, count: int) -> void:
+	var yaw := atan2(axis.x, axis.z)
+	var step := length / count
+	for k in count:
+		var cp := pos + axis * (-length * 0.5 + (k + 0.5) * step)
+		var sz := Vector3(half_width * 2.0, height * 2.0, step) if absf(axis.z) > 0.5 else Vector3(step, height * 2.0, half_width * 2.0)
+		c.add_sphere("wave_r" if k % 2 == 0 else "wave_w", cp, sz)
+	c.add_feature(pos, axis, half_width, length, height, 2, count)
 
 
 static func _tyre_wall(c, a: Vector2, b: Vector2) -> void:
@@ -546,6 +579,7 @@ static func _port(c) -> void:
 		c.add_box("sodium", m + Vector3(0, 22.2, 0), Vector3(3.0, 0.5, 3.0))
 		c.spot(m + Vector3(0, 21.8, 0), Color(1.0, 0.65, 0.3), 9.0, 45.0, 70.0)
 		c.collide(m + Vector3(0, 1.0, 0), Vector3(0.9, 2.0, 0.9))
+	_ramp(c, Vector3(px0 + 70.0, 0.0, p.position.y + 18.0), Vector3(1, 0, 0), 2.8, 8.0, 1.1)
 	c.label("港", Vector3(px1 - 6.0, 6.0, p.position.y + 4.0), 0.0, Color(0.6, 0.85, 1.0), 0.04)
 	c.walk_rings.append(Rect2(px0 + 3.0, p.position.y + 3.0, p.size.x - 6.0, 8.0))
 
@@ -557,37 +591,6 @@ static func _sea_wall(c, a: Vector2, b: Vector2) -> void:
 	var mid := (a + b) * 0.5
 	c.add_box("barrier", Vector3(mid.x, 0.45, mid.y), Vector3(0.6, 0.9, length), yaw)
 	c.collide(Vector3(mid.x, 0.6, mid.y), Vector3(0.8, 1.2, length), yaw)
-
-
-# ===========================================================================
-# City walls with exits
-
-static func _walls(c) -> void:
-	var lo: float = -c.HALF_ROAD - 0.5
-	var hi: float = c.EXTENT + c.HALF_ROAD + 0.5
-	var gap: float = c.ROAD + 1.0
-	_wall_line(c, true, lo, lo, hi, [180.0], gap)
-	_wall_line(c, true, hi, lo, hi, [60.0, 300.0], gap)
-	_wall_line(c, false, lo, lo, hi, [180.0], gap)
-	_wall_line(c, false, hi, lo, hi, [60.0, 300.0], gap)
-
-
-## horizontal = wall runs along X at z = fixed; otherwise along Z at x = fixed.
-static func _wall_line(c, horizontal: bool, fixed: float, from: float, to: float, gaps: Array, gap: float) -> void:
-	var cuts := [from]
-	for g: float in gaps:
-		cuts.append(g - gap * 0.5)
-		cuts.append(g + gap * 0.5)
-	cuts.append(to)
-	for k in range(0, cuts.size(), 2):
-		var a: float = cuts[k]
-		var b: float = cuts[k + 1]
-		var mid := (a + b) * 0.5
-		var length := b - a
-		var center := Vector3(mid, 0.55, fixed) if horizontal else Vector3(fixed, 0.55, mid)
-		var size := Vector3(length, 1.1, 1.0) if horizontal else Vector3(1.0, 1.1, length)
-		c.add_box("concrete", center, size)
-		c.collide(center, size)
 
 
 # ===========================================================================
@@ -609,13 +612,7 @@ static func _viaduct(c) -> void:
 	# outside only where they don't block a road.
 	x = -330.0
 	while x <= 860.0:
-		var in_city: bool = x > -c.HALF_ROAD and x < c.EXTENT + c.HALF_ROAD
-		var ok := false
-		if in_city:
-			var m := fposmod(x, c.PITCH)
-			ok = m > c.HALF_ROAD + 4.0 and m < c.PITCH - c.HALF_ROAD - 4.0
-		else:
-			ok = not c.near_road(x, VIA_Z, 2.5) and not PLAZA.has_point(Vector2(x, VIA_Z))
+		var ok: bool = not c.near_road(x, VIA_Z, 4.5) and not PLAZA.has_point(Vector2(x, VIA_Z))
 		if ok:
 			c.add_box("via", Vector3(x, (VIA_Y - 0.8) * 0.5, VIA_Z), Vector3(1.4, VIA_Y - 0.8, 1.8))
 			c.add_box("via", Vector3(x, VIA_Y - 1.0, VIA_Z), Vector3(1.6, 0.6, 8.0))
@@ -628,8 +625,8 @@ static func _viaduct(c) -> void:
 
 static func _scenery(c, loop: PackedVector3Array) -> void:
 	var rng: RandomNumberGenerator = c._rng
-	var city_lo: float = -60.0
-	var city_hi: float = c.EXTENT + 55.0
+	var city_lo: float = -22.0
+	var city_hi: float = c.EXTENT + 22.0
 	# Inside the loop, outside the city
 	for k in 2600:
 		var x := rng.randf_range(-215.0, 735.0)

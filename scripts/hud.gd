@@ -67,7 +67,7 @@ func _layout() -> void:
 	_speed.size = Vector2(w, 70)
 	_unit.position = Vector2(0, h - 66)
 	_unit.size = Vector2(w, 22)
-	_clock.position = Vector2(w - 640, 26)
+	_clock.position = Vector2(w - 528, 310)
 	_clock.size = Vector2(500, 28)
 	_fps.position = Vector2(28, 76)
 	_fps.size = Vector2(200, 20)

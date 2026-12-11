@@ -67,7 +67,7 @@ func setup(environment: Environment) -> void:
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_sun_scatter = 0.15
+	env.fog_sun_scatter = 0.0
 	env.volumetric_fog_enabled = false
 	env.volumetric_fog_density = 0.0
 	env.volumetric_fog_length = 340.0
@@ -208,7 +208,7 @@ func _apply(e: float, focus: Vector3) -> void:
 	var sky := _sample(SKY, hour)
 	var overcast := Color(0.5, 0.52, 0.56) * lerpf(0.5, 1.0, daylight)
 	amb = amb.lerp(overcast, cloud * 0.45 * daylight)
-	var fog_col := Color(0.72, 0.75, 0.8).lerp(Color(0.16, 0.13, 0.26), 1.0 - daylight)
+	var fog_col := Color(0.5, 0.55, 0.62).lerp(Color(0.16, 0.13, 0.26), 1.0 - daylight)
 
 	# Sun by day, moon by night (one shadowed light, crossfaded at the horizon)
 	var s: Vector3
@@ -217,7 +217,7 @@ func _apply(e: float, focus: Vector3) -> void:
 		var az := (hour - 6.0) / 12.0 * PI
 		var el := clampf(e, 0.0, 1.0) * deg_to_rad(62.0) + deg_to_rad(4.0)
 		s = Vector3(cos(az) * cos(el), sin(el), 0.45 * cos(el))
-		energy = 1.7 * daylight
+		energy = 2.1 * daylight
 		sun.light_color = sun_col
 	else:
 		var maz := fposmod(hour - 18.0, 24.0) / 12.0 * PI
@@ -232,15 +232,17 @@ func _apply(e: float, focus: Vector3) -> void:
 	sun.global_transform = Transform3D(Basis.looking_at(-s.normalized(), Vector3.UP), Vector3.ZERO)
 
 	env.ambient_light_color = amb
-	env.ambient_light_energy = lerpf(0.8, 1.0, daylight) * (1.0 - 0.2 * cloud * daylight) + _flash * 4.0
+	env.ambient_light_energy = lerpf(0.85, 0.55, daylight) * (1.0 - 0.15 * cloud * daylight) + _flash * 4.0
 	env.background_color = sky.lerp(fog_col, fog * 0.7)
 	env.fog_light_color = fog_col
-	env.fog_density = 0.0006 + fog * 0.0035 + rain * 0.0012
-	env.glow_intensity = lerpf(0.9, 0.45, daylight)
+	env.fog_density = fog * lerpf(0.003, 0.0015, daylight) + rain * 0.001
+	env.glow_intensity = lerpf(0.9, 0.2, daylight)
+	env.glow_hdr_threshold = lerpf(0.95, 2.5, daylight)
+	env.tonemap_exposure = lerpf(1.0, 0.85, daylight)
 
 	var fog_amount := fog + rain * 0.25
 	env.volumetric_fog_enabled = fog_amount > 0.06
-	_fog_mat.density = fog * 0.085 + rain * 0.015
+	_fog_mat.density = fog * lerpf(0.07, 0.03, daylight) + rain * 0.01
 	_fog_mat.albedo = fog_col
 	_fog_volume.global_position = Vector3(focus.x, 8.0, focus.z)
 

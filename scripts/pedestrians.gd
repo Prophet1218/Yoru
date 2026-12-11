@@ -16,6 +16,8 @@ var _umb_mesh: CylinderMesh
 var _clothes: Array[StandardMaterial3D] = []
 var _skins: Array[StandardMaterial3D] = []
 var _umbrellas: Array[StandardMaterial3D] = []
+var _paths: Array[PackedVector3Array] = []
+var _ends := {} # "pathindex_end" -> Array of [path, end]
 
 
 func setup(city, player) -> void:
@@ -61,9 +63,23 @@ func setup(city, player) -> void:
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_umbrellas.append(m)
 
+	_paths = city.walk_paths
+	_link_paths()
+	if not _paths.is_empty():
+		for k in COUNT:
+			var pi := _rng.randi() % _paths.size()
+			var p := _make_person()
+			p["mode"] = "path"
+			p["path"] = pi
+			p["dir"] = 1 if _rng.randf() < 0.5 else -1
+			p["i"] = _rng.randi() % maxi((_paths[pi] as PackedVector3Array).size() - 1, 1)
+			p["f"] = 0.0
+			p["speed"] = _rng.randf_range(1.0, 1.6)
+			p["static"] = false
+			_peds.append(p)
 	var rings: Array[Rect2] = city.walk_rings
 	if not rings.is_empty():
-		for k in COUNT:
+		for k in 20:
 			var r: Rect2 = rings[_rng.randi() % rings.size()]
 			var p := _make_person()
 			p["ring"] = r
@@ -72,6 +88,7 @@ func setup(city, player) -> void:
 			p["speed"] = _rng.randf_range(1.0, 1.6)
 			p["dir"] = 1.0 if _rng.randf() < 0.5 else -1.0
 			p["static"] = false
+			p["mode"] = "ring"
 			_peds.append(p)
 	var spots: Array = city.spectators.duplicate()
 	spots.shuffle()
@@ -82,6 +99,64 @@ func setup(city, player) -> void:
 		p["base"] = s[0]
 		p["yaw"] = float(s[1]) + _rng.randf_range(-0.4, 0.4)
 		_peds.append(p)
+
+
+func _link_paths() -> void:
+	for a in _paths.size():
+		for ea in 2:
+			var pa: PackedVector3Array = _paths[a]
+			var qa := pa[0] if ea == 0 else pa[pa.size() - 1]
+			var list := []
+			for b in _paths.size():
+				if b == a:
+					continue
+				var pb: PackedVector3Array = _paths[b]
+				for eb in 2:
+					var qb := pb[0] if eb == 0 else pb[pb.size() - 1]
+					if qa.distance_to(qb) < 24.0:
+						list.append([b, eb])
+			_ends["%d_%d" % [a, ea]] = list
+
+
+func _advance_path(p: Dictionary, delta: float) -> Vector3:
+	if p.has("cross"):
+		var c: Array = p["cross"]
+		var a: Vector3 = c[0]
+		var b: Vector3 = c[1]
+		var t: float = float(c[2]) + float(p["speed"]) * delta / maxf(a.distance_to(b), 0.1)
+		if t >= 1.0:
+			p.erase("cross")
+			return b
+		c[2] = t
+		return a.lerp(b, t)
+	var path: PackedVector3Array = _paths[p["path"]]
+	var i: int = p["i"]
+	var dir: int = p["dir"]
+	var j := i + dir
+	if j < 0 or j >= path.size():
+		# End of this sidewalk: cross to a neighbouring one or turn back
+		var end := 0 if dir < 0 else 1
+		var options: Array = _ends.get("%d_%d" % [p["path"], end], [])
+		if options.is_empty() or _rng.randf() < 0.15:
+			p["dir"] = -dir
+			return path[i]
+		var o: Array = options[_rng.randi() % options.size()]
+		var np: PackedVector3Array = _paths[o[0]]
+		var start_i: int = 0 if int(o[1]) == 0 else np.size() - 1
+		p["cross"] = [path[i], np[start_i], 0.0]
+		p["path"] = o[0]
+		p["i"] = start_i
+		p["dir"] = 1 if start_i == 0 else -1
+		return path[i]
+	var a2 := path[i]
+	var b2 := path[j]
+	var f: float = float(p["f"]) + float(p["speed"]) * delta / maxf(a2.distance_to(b2), 0.05)
+	if f >= 1.0:
+		p["i"] = j
+		p["f"] = 0.0
+		return b2
+	p["f"] = f
+	return a2.lerp(b2, f)
 
 
 func _make_person() -> Dictionary:
@@ -147,10 +222,19 @@ func _process(delta: float) -> void:
 			node.position = base + Vector3(0, 0.12 + hop, 0)
 			node.rotation.y = float(p["yaw"])
 			continue
-		p["t"] = float(p["t"]) + float(p["speed"]) * float(p["dir"]) * delta
-		var rp: Array = _ring_point(p["ring"], p["t"])
-		var pos2: Vector2 = rp[0]
-		var dir2: Vector2 = rp[1] * float(p["dir"])
+		var pos2: Vector2
+		var dir2: Vector2
+		if p["mode"] == "path":
+			var before := Vector3(node.position.x, 0, node.position.z) - Vector3((p["flee"] as Vector2).x, 0, (p["flee"] as Vector2).y)
+			var q := _advance_path(p, delta)
+			pos2 = Vector2(q.x, q.z)
+			var mv := pos2 - Vector2(before.x, before.z)
+			dir2 = mv.normalized() if mv.length() > 0.001 else Vector2(0, -1)
+		else:
+			p["t"] = float(p["t"]) + float(p["speed"]) * float(p["dir"]) * delta
+			var rp: Array = _ring_point(p["ring"], p["t"])
+			pos2 = rp[0]
+			dir2 = (rp[1] as Vector2) * float(p["dir"])
 		# Step aside when a car comes close
 		var flee: Vector2 = p["flee"]
 		var away := Vector2(pos2.x + flee.x - pp.x, pos2.y + flee.y - pp.z)

@@ -42,7 +42,7 @@ void fragment() {
 	vec3 emi = vec3(0.0);
 	float rough = 0.85;
 	if (abs(wnrm.y) < 0.5) {
-		float h = abs(wnrm.x) > 0.5 ? wpos.z : wpos.x;
+		float h = dot(wpos.xz, normalize(vec2(-wnrm.z, wnrm.x)));
 		vec2 side = vec2(floor(wnrm.x * 3.0), floor(wnrm.z * 3.0));
 		if (wpos.y < 2.5) {
 			// Ground-floor shop fronts

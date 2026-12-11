@@ -8,7 +8,7 @@ global uniform float wetness;
 global uniform float cloud_shadow;
 global uniform vec2 cloud_offset;
 
-uniform int mode = 0; // 0 touge, 1 expressway, 2 city connector
+uniform int mode = 0; // 0 touge, 1 expressway, 2 city street, 3 plain (crossings)
 uniform float width = 9.0;
 
 varying vec3 wpos;
@@ -41,7 +41,7 @@ void fragment() {
 		mk = max(mk, (line_at(x, lane, 0.08) + line_at(x, lane * 2.0, 0.08) + line_at(x, lane * 4.0, 0.08) + line_at(x, lane * 5.0, 0.08)) * dash);
 		float c = max(line_at(x, width * 0.5 - 0.2, 0.08), line_at(x, width * 0.5 + 0.2, 0.08));
 		if (c > 0.0) { mk = 1.0; mcol = vec3(0.95, 0.75, 0.15); }
-	} else {
+	} else if (mode == 2) {
 		mk = max(line_at(x, 0.45, 0.08), line_at(x, width - 0.45, 0.08));
 		mk = max(mk, line_at(x, width * 0.5, 0.11) * step(fract(s / 7.0), 0.43));
 	}

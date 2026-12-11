@@ -33,6 +33,7 @@ func setup(city, player: Node3D) -> void:
 	_city = city
 	_player = player
 	_rng.seed = 4242
+	_prepare_edges()
 	_build_signals()
 	_loop = city.loop_samples
 	_loop_len = _loop.size() * 2.0
@@ -45,27 +46,32 @@ func setup(city, player: Node3D) -> void:
 
 
 # ===========================================================================
-# Traffic lights
+# Traffic lights (only at crossings of 3+ streets)
 
 func _phase(axis: int, group: int) -> int:
-	var t := fmod(_t + group * 12.0, CYCLE)
-	var start := 0.0 if axis == 0 else 12.0
-	var local := t - start
+	var t := fmod(_t + group * 6.0, CYCLE)
+	var local := t - (0.0 if axis == 0 else 12.0)
 	if local >= 0.0 and local < 9.0:
-		return 0 # green
+		return 0
 	if local >= 9.0 and local < 11.0:
-		return 1 # yellow
-	return 2 # red
+		return 1
+	return 2
 
 
-func light_at(i: int, j: int, axis: int) -> int:
-	return _phase(axis, (i + j) % 2)
+func _axis_of(v: Vector3) -> int:
+	return 0 if absf(v.x) > absf(v.z) else 1
+
+
+func light_for(node: int, dir_in: Vector3) -> int:
+	if not _city.node_signal[node]:
+		return 0
+	return _phase(_axis_of(dir_in), node % 4)
 
 
 func _build_signals() -> void:
 	var cols := [Color(0.1, 1.0, 0.5), Color(1.0, 0.7, 0.05), Color(1.0, 0.08, 0.05)]
 	var xf := {}
-	for g in 2:
+	for g in 4:
 		for axis in 2:
 			for c in 3:
 				var key := "%d_%d_%d" % [g, axis, c]
@@ -76,36 +82,39 @@ func _build_signals() -> void:
 	var body := StaticBody3D.new()
 	add_child(body)
 	var hr: float = _city.HALF_ROAD
-	var p: float = _city.PITCH
-	var n: int = _city.N
-	for i in range(0, n + 1):
-		for j in range(0, n + 1):
-			var g := (i + j) % 2
-			var ctr := Vector3(i * p, 0.0, j * p)
-			var o := hr + 0.9
-			var corners := [[Vector3(o, 0, o), 0], [Vector3(-o, 0, -o), 0], [Vector3(o, 0, -o), 1], [Vector3(-o, 0, o), 1]]
-			for cn in corners:
-				var off: Vector3 = cn[0]
-				var axis: int = cn[1]
-				var base := ctr + off
-				poles.append(Transform3D(Basis.from_scale(Vector3(0.18, 5.0, 0.18)), base + Vector3(0, 2.6, 0)))
-				var along := Vector3(1, 0, 0) if axis == 0 else Vector3(0, 0, 1)
-				var head_size := Vector3(1.3, 0.35, 0.4) if axis == 0 else Vector3(0.4, 0.35, 1.3)
-				heads.append(Transform3D(Basis.from_scale(head_size), base + Vector3(0, 5.2, 0)))
-				for c in 3:
-					var lp := base + along * ((c - 1) * 0.42) + Vector3(0, 5.42, 0)
-					xf["%d_%d_%d" % [g, axis, c]].append(Transform3D(Basis.from_scale(Vector3(0.3, 0.12, 0.3)), lp))
-				var cs := CollisionShape3D.new()
-				var bs := BoxShape3D.new()
-				bs.size = Vector3(0.3, 2.0, 0.3)
-				cs.shape = bs
-				cs.position = base + Vector3(0, 1.0, 0)
-				body.add_child(cs)
+	var nr: float = _city.NODE_R
+	for ni in _city.nodes.size():
+		if not _city.node_signal[ni]:
+			continue
+		var g := ni % 4
+		for ei in _city.node_edges[ni]:
+			var e: Dictionary = _city.edges[ei]
+			var s: PackedVector3Array = e["s"]
+			var from_a: bool = e["a"] == ni
+			var p0 := s[0] if from_a else s[s.size() - 1]
+			var p1 := s[mini(6, s.size() - 1)] if from_a else s[maxi(s.size() - 7, 0)]
+			var out := (p1 - p0).normalized()
+			var axis := _axis_of(out)
+			var l := Vector3(out.z, 0, -out.x)
+			# pole on the left curb of the incoming lane (cars drive on the left)
+			var base := p0 + out * (nr + 1.0) - l * (hr + 1.0)
+			poles.append(Transform3D(Basis.from_scale(Vector3(0.18, 5.0, 0.18)), base + Vector3(0, 2.6, 0)))
+			heads.append(Transform3D(Basis(Vector3.UP, atan2(l.x, l.z)) * Basis.from_scale(Vector3(0.4, 0.35, 1.3)), base + Vector3(0, 5.2, 0)))
+			for c in 3:
+				var lp := base + l * ((c - 1) * 0.42) + Vector3(0, 5.42, 0)
+				xf["%d_%d_%d" % [g, axis, c]].append(Transform3D(Basis.from_scale(Vector3(0.3, 0.12, 0.3)), lp))
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(0.3, 2.0, 0.3)
+			cs.shape = bs
+			cs.position = base + Vector3(0, 1.0, 0)
+			body.add_child(cs)
 	var box := BoxMesh.new()
 	_mm(box, poles, Fx.lit(Color(0.15, 0.15, 0.17), 0.5))
 	_mm(box, heads, Fx.lit(Color(0.03, 0.03, 0.035), 0.6))
 	for key in xf:
-		_mm(box, xf[key], _light_mats[key])
+		if (xf[key] as Array).size() > 0:
+			_mm(box, xf[key], _light_mats[key])
 
 
 func _mm(mesh: Mesh, xforms: Array, mat: Material) -> void:
@@ -123,7 +132,7 @@ func _mm(mesh: Mesh, xforms: Array, mat: Material) -> void:
 
 
 func _update_signals() -> void:
-	for g in 2:
+	for g in 4:
 		for axis in 2:
 			var ph := _phase(axis, g)
 			var key := "%d_%d" % [g, axis]
@@ -175,36 +184,60 @@ func _random_color(kind: int) -> Color:
 
 
 # ===========================================================================
-# City cars
-
-func _node_pos(i: int, j: int) -> Vector3:
-	return Vector3(i * _city.PITCH, 0.0, j * _city.PITCH)
-
+# City cars (road graph)
 
 func _left(f: Vector3) -> Vector3:
 	return Vector3(f.z, 0.0, -f.x)
 
 
-func _valid(i: int, j: int, d: int) -> bool:
-	var dv: Vector3 = DIRS[d]
-	var ni := i + int(dv.x)
-	var nj := j + int(dv.z)
-	return ni >= 0 and nj >= 0 and ni <= _city.N and nj <= _city.N
+func _prepare_edges() -> void:
+	for e in _city.edges:
+		var s: PackedVector3Array = e["s"]
+		var cum := PackedFloat32Array()
+		var d := 0.0
+		cum.append(0.0)
+		for i in range(1, s.size()):
+			d += s[i].distance_to(s[i - 1])
+			cum.append(d)
+		e["cum"] = cum
+		e["len"] = d
+
+
+## Centre point and travel direction on edge e at distance `dist` from its start node.
+func _edge_at(e: Dictionary, dist: float, forward: bool) -> Array:
+	var s: PackedVector3Array = e["s"]
+	var cum: PackedFloat32Array = e["cum"]
+	var length: float = e["len"]
+	var d := clampf(dist if forward else length - dist, 0.0, length)
+	var lo := 0
+	var hi := cum.size() - 1
+	while hi - lo > 1:
+		var mid := (lo + hi) / 2
+		if cum[mid] < d:
+			lo = mid
+		else:
+			hi = mid
+	var seg := maxf(cum[hi] - cum[lo], 0.0001)
+	var p := s[lo].lerp(s[hi], (d - cum[lo]) / seg)
+	var t := (s[hi] - s[lo]).normalized()
+	if not forward:
+		t = -t
+	return [p, t]
 
 
 func _spawn_city_car() -> void:
-	var i := _rng.randi_range(0, _city.N)
-	var j := _rng.randi_range(0, _city.N)
-	var d := _rng.randi_range(0, 3)
-	if not _valid(i, j, d):
+	var ei := _rng.randi_range(0, _city.edges.size() - 1)
+	var e: Dictionary = _city.edges[ei]
+	var length: float = e["len"]
+	if length < 30.0:
 		return
 	var kind := _random_kind()
 	var car := _make_car(_random_color(kind), kind)
+	car["e"] = ei
+	car["fw"] = _rng.randf() < 0.5
 	car["mode"] = "straight"
-	car["d"] = d
-	car["i"] = i
-	car["j"] = j
-	_start_straight(car, _rng.randf_range(0.0, 30.0))
+	car["s"] = _rng.randf_range(_city.NODE_R + 2.0, length - _city.NODE_R - 4.0)
+	_update_pos(car)
 	var p: Vector3 = car["pos"]
 	for o in _cars:
 		if (o["pos"] as Vector3).distance_to(p) < 14.0:
@@ -214,51 +247,34 @@ func _spawn_city_car() -> void:
 	_place(car)
 
 
-func _start_straight(car: Dictionary, s: float) -> void:
-	var d: int = car["d"]
-	var f: Vector3 = DIRS[d]
-	var a := _node_pos(car["i"], car["j"])
-	var hr: float = _city.HALF_ROAD
-	car["a"] = a + f * (hr + 2.0) + _left(f) * LANE
-	car["b"] = a + f * (_city.PITCH - hr - 3.0) + _left(f) * LANE
-	car["len"] = (car["b"] as Vector3).distance_to(car["a"])
-	car["s"] = s
-	car["mode"] = "straight"
-	car["fwd"] = f
-	car["pos"] = (car["a"] as Vector3) + f * s
+func _update_pos(car: Dictionary) -> void:
+	var e: Dictionary = _city.edges[car["e"]]
+	var r := _edge_at(e, car["s"], car["fw"])
+	var t: Vector3 = r[1]
+	car["fwd"] = t
+	car["pos"] = (r[0] as Vector3) + _left(t) * LANE
 
 
-func _choose_turn(car: Dictionary) -> int:
-	var d: int = car["d"]
-	var ni: int = car["i"] + int((DIRS[d] as Vector3).x)
-	var nj: int = car["j"] + int((DIRS[d] as Vector3).z)
-	var options := []
-	if _valid(ni, nj, d):
-		options.append(d)
-		options.append(d)
-	if _valid(ni, nj, (d + 3) % 4):
-		options.append((d + 3) % 4)
-	if _valid(ni, nj, (d + 1) % 4):
-		options.append((d + 1) % 4)
-	if options.is_empty():
-		return (d + 2) % 4
-	return options[_rng.randi() % options.size()]
+func _end_node(car: Dictionary) -> int:
+	var e: Dictionary = _city.edges[car["e"]]
+	return e["b"] if car["fw"] else e["a"]
 
 
 func _start_turn(car: Dictionary) -> void:
-	var d: int = car["d"]
-	var f: Vector3 = DIRS[d]
-	var ni: int = car["i"] + int(f.x)
-	var nj: int = car["j"] + int(f.z)
-	var d2 := _choose_turn(car)
-	var f2: Vector3 = DIRS[d2]
-	var node := _node_pos(ni, nj)
-	var hr: float = _city.HALF_ROAD
-	var entry: Vector3 = car["b"]
-	var exit := node + f2 * (hr + 2.0) + _left(f2) * LANE
-	var ctrl := (entry + exit) * 0.5
-	if d2 != d:
-		ctrl = entry + f * (exit - entry).dot(f)
+	var node := _end_node(car)
+	var options: Array = (_city.node_edges[node] as Array).duplicate()
+	if options.size() > 1:
+		options.erase(car["e"])
+	var ne: int = options[_rng.randi() % options.size()]
+	var e2: Dictionary = _city.edges[ne]
+	var fw2: bool = e2["a"] == node
+	var start := float(_city.NODE_R) + 2.0
+	var r := _edge_at(e2, start, fw2)
+	var t2: Vector3 = r[1]
+	var exit := (r[0] as Vector3) + _left(t2) * LANE
+	var entry: Vector3 = car["pos"]
+	var ctrl: Vector3 = _city.nodes[node]
+	ctrl = ctrl + (_left(car["fwd"]) + _left(t2)) * (LANE * 0.5)
 	car["p0"] = entry
 	car["p1"] = ctrl
 	car["p2"] = exit
@@ -269,11 +285,10 @@ func _start_turn(car: Dictionary) -> void:
 		length += prev.distance_to(q)
 		prev = q
 	car["len"] = maxf(length, 0.5)
-	car["s"] = 0.0
+	car["t"] = 0.0
 	car["mode"] = "turn"
-	car["next_d"] = d2
-	car["ni"] = ni
-	car["nj"] = nj
+	car["next_e"] = ne
+	car["next_fw"] = fw2
 
 
 func _bez(a: Vector3, b: Vector3, c: Vector3, t: float) -> Vector3:
@@ -282,7 +297,8 @@ func _bez(a: Vector3, b: Vector3, c: Vector3, t: float) -> Vector3:
 
 
 func _bez_t(a: Vector3, b: Vector3, c: Vector3, t: float) -> Vector3:
-	return ((b - a) * (2.0 * (1.0 - t)) + (c - b) * (2.0 * t)).normalized()
+	var d := (b - a) * (2.0 * (1.0 - t)) + (c - b) * (2.0 * t)
+	return d.normalized() if d.length() > 0.001 else Vector3.FORWARD
 
 
 func _obstacle_limit(car: Dictionary, all: Array, lateral: float) -> float:
@@ -310,17 +326,16 @@ func _obstacle_limit(car: Dictionary, all: Array, lateral: float) -> float:
 
 
 func _update_city_car(car: Dictionary, delta: float) -> void:
-	var vmax := 12.0
-	var target := vmax
+	var target := 12.0
 	if car["mode"] == "straight":
-		var remaining: float = car["len"] - car["s"]
-		var d: int = car["d"]
-		var f: Vector3 = DIRS[d]
-		var ni: int = car["i"] + int(f.x)
-		var nj: int = car["j"] + int(f.z)
-		var ph := light_at(ni, nj, d % 2)
+		var e: Dictionary = _city.edges[car["e"]]
+		var stop: float = float(e["len"]) - float(_city.NODE_R) - 3.0
+		var remaining: float = stop - float(car["s"])
+		var ph := light_for(_end_node(car), car["fwd"])
 		if ph == 2 or (ph == 1 and remaining > 6.0):
 			target = minf(target, sqrt(maxf(remaining - 0.5, 0.0) * 2.0 * 6.0))
+		if remaining < 12.0:
+			target = minf(target, 8.0)
 	else:
 		target = 6.5
 	target = minf(target, _obstacle_limit(car, _cars, 2.0))
@@ -328,21 +343,24 @@ func _update_city_car(car: Dictionary, delta: float) -> void:
 	var braking := target < v - 0.3
 	v = move_toward(v, target, (8.0 if braking else 3.0) * delta)
 	car["speed"] = v
-	car["s"] = car["s"] + v * delta
 	if car["mode"] == "straight":
-		if car["s"] >= car["len"]:
+		car["s"] = float(car["s"]) + v * delta
+		var e: Dictionary = _city.edges[car["e"]]
+		if float(car["s"]) >= float(e["len"]) - float(_city.NODE_R) - 3.0:
 			_start_turn(car)
 		else:
-			car["pos"] = (car["a"] as Vector3) + (car["fwd"] as Vector3) * car["s"]
+			_update_pos(car)
 	if car["mode"] == "turn":
-		var t := clampf(car["s"] / car["len"], 0.0, 1.0)
+		car["t"] = float(car["t"]) + v * delta
+		var t := clampf(float(car["t"]) / float(car["len"]), 0.0, 1.0)
 		car["pos"] = _bez(car["p0"], car["p1"], car["p2"], t)
 		car["fwd"] = _bez_t(car["p0"], car["p1"], car["p2"], t)
 		if t >= 1.0:
-			car["d"] = car["next_d"]
-			car["i"] = car["ni"]
-			car["j"] = car["nj"]
-			_start_straight(car, 0.0)
+			car["e"] = car["next_e"]
+			car["fw"] = car["next_fw"]
+			car["s"] = float(_city.NODE_R) + 2.0
+			car["mode"] = "straight"
+			_update_pos(car)
 	car["braking"] = braking or v < 0.2
 	_place(car)
 

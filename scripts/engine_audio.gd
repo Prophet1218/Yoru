@@ -1,8 +1,7 @@
 extends AudioStreamPlayer
-## Physically inspired engine sound, synthesized in real time.
-## Inline-4 firing pulses -> exhaust resonances + pipe comb filter,
-## intake roar, turbo whistle, blow-off valve, overrun pops, tyre squeal,
-## wind / rain ambience and thunder.
+## Engine sound from real recordings (straight-six loops, pitch-normalised and
+## crossfaded by rpm and throttle), plus synthesized turbo whistle, blow-off
+## valve, backfire pops, tyre squeal, wind, rain, thunder and train rumble.
 
 const RATE := 24000.0
 const PIPE_DELAY := 140 # samples (~5.8 ms exhaust pipe resonance)
@@ -57,7 +56,28 @@ var _thunder := 0.0
 var _thunder_delay := 0.0
 
 
+const LOOPS := [
+	["res://audio/r34_low_on.wav", 3000.0],
+	["res://audio/r34_high_on.wav", 8130.0],
+	["res://audio/r34_mid_off.wav", 4820.0],
+]
+
+var _players: Array[AudioStreamPlayer] = []
+
+
 func _ready() -> void:
+	for l in LOOPS:
+		var st := load(l[0]) as AudioStreamWAV
+		if st:
+			st.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			st.loop_begin = 0
+			st.loop_end = int(st.get_length() * st.mix_rate) - 1
+		var pl := AudioStreamPlayer.new()
+		pl.stream = st
+		pl.volume_db = -80.0
+		add_child(pl)
+		pl.play()
+		_players.append(pl)
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = RATE
 	gen.buffer_length = 0.08
@@ -78,6 +98,23 @@ func blow_off() -> void:
 
 func thunder(delay: float) -> void:
 	_thunder_delay = delay
+
+
+func _mix_loops() -> void:
+	if _players.size() < 3:
+		return
+	var r := _rpm_s
+	var on := clampf(_thr_s * 1.3, 0.0, 1.0)
+	var hi := smoothstep(3600.0, 6600.0, r)
+	var level := clampf(0.45 + r / 9000.0, 0.45, 1.0)
+	var w_low := (1.0 - hi) * (0.35 + 0.65 * on) * level
+	var w_high := hi * (0.3 + 0.7 * on) * level
+	var w_off := (1.0 - on) * 0.75 * smoothstep(1500.0, 3200.0, r) * level
+	var ws := [w_low, w_high, w_off]
+	for i in 3:
+		var ref: float = LOOPS[i][1]
+		_players[i].pitch_scale = clampf(r / ref, 0.25, 3.0)
+		_players[i].volume_db = linear_to_db(maxf(float(ws[i]), 0.0001)) + 2.0
 
 
 ## Two-pole resonator coefficients: returns (a1, a2, gain)
@@ -106,6 +143,7 @@ func _process(delta: float) -> void:
 		if _thunder_delay <= 0.0:
 			_thunder = 1.0
 
+	_mix_loops()
 	var load := _thr_s
 	var rpm_n := clampf(_rpm_s / 7600.0, 0.0, 1.0)
 	var crank_inc := (_rpm_s / 120.0) / RATE * 4.0 # 4 firing events per 2 revolutions
@@ -164,33 +202,8 @@ func _process(delta: float) -> void:
 	var trp := _train_ph
 
 	for i in n:
-		# --- combustion pulses
-		crank += crank_inc
-		if crank >= 1.0:
-			crank -= 1.0
-			cyl = (cyl + 1) % 4
-			var cg: float = CYL_GAIN[cyl]
-			env = pulse_amp * cg * (0.85 + 0.3 * randf())
-			if overrun > 0.0 and randf() < 0.035:
-				pop = maxf(pop, 0.35)
 		var wn := randf() * 2.0 - 1.0
-		var exc := env * (1.0 - noise_mix + noise_mix * wn)
-		env *= env_decay
-		# --- exhaust resonances
-		var y1 := c1.z * exc + c1.x * r1.x + c1.y * r1.y
-		r1 = Vector2(y1, r1.x)
-		var y2 := c2.z * exc + c2.x * r2.x + c2.y * r2.y
-		r2 = Vector2(y2, r2.x)
-		var y3 := c3.z * exc + c3.x * r3.x + c3.y * r3.y
-		r3 = Vector2(y3, r3.x)
-		var eng := y1 * g1 * 3.0 + y2 * g2 * 2.0 + y3 * g3
-		# --- pipe comb
-		var delayed := pipe[pipe_i]
-		var piped := eng + delayed * 0.38
-		pipe[pipe_i] = piped
-		pipe_i = (pipe_i + 1) % PIPE_DELAY
-		lp += (piped - lp) * bright
-		var out := lp
+		var out := 0.0
 		# --- intake roar
 		var yi := ci.z * wn + ci.x * ri.x + ci.y * ri.y
 		ri = Vector2(yi, ri.x)

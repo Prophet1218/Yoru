@@ -9,29 +9,9 @@ global uniform float wetness;
 global uniform float cloud_shadow;
 global uniform vec2 cloud_offset;
 
-uniform float pitch = 60.0;
-uniform float road = 14.0;
 uniform float extent = 360.0;
 
 varying vec3 wpos;
-
-float markings(vec2 p) {
-	float half_road = road * 0.5;
-	vec2 nearest = floor(p / pitch + 0.5) * pitch;
-	vec2 d = p - nearest;
-	vec2 ad = abs(d);
-	float m = 0.0;
-	if (ad.x < 0.11 && ad.y > half_road + 4.5 && mod(p.y, 7.0) < 3.0) { m = 1.0; }
-	if (ad.y < 0.11 && ad.x > half_road + 4.5 && mod(p.x, 7.0) < 3.0) { m = 1.0; }
-	if (abs(ad.x - (half_road - 0.45)) < 0.08 && ad.y > half_road + 3.3) { m = max(m, 0.8); }
-	if (abs(ad.y - (half_road - 0.45)) < 0.08 && ad.x > half_road + 3.3) { m = max(m, 0.8); }
-	float cw1 = step(half_road + 0.5, ad.y) * step(ad.y, half_road + 3.1) * step(ad.x, half_road - 1.0) * step(0.5, fract(p.x / 1.15));
-	float cw2 = step(half_road + 0.5, ad.x) * step(ad.x, half_road + 3.1) * step(ad.y, half_road - 1.0) * step(0.5, fract(p.y / 1.15));
-	// stop lines
-	float sl1 = step(abs(ad.y - (half_road + 3.6)), 0.2) * step(ad.x, half_road - 0.6) * step(0.0, -d.x * sign(d.y));
-	float sl2 = step(abs(ad.x - (half_road + 3.6)), 0.2) * step(ad.y, half_road - 0.6) * step(0.0, d.y * sign(d.x));
-	return max(max(m, max(cw1, cw2)), max(sl1, sl2));
-}
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -39,8 +19,7 @@ void vertex() {
 
 void fragment() {
 	vec2 p = wpos.xz;
-	float half_road = road * 0.5;
-	bool city = p.x > -half_road && p.y > -half_road && p.x < extent + half_road && p.y < extent + half_road;
+	bool city = p.x > -24.0 && p.y > -24.0 && p.x < extent + 24.0 && p.y < extent + 24.0;
 	float n = fbm(p * 0.35);
 	float n2 = vnoise(p * 3.0);
 	float wet = clamp(wetness, 0.0, 1.0);
@@ -48,17 +27,17 @@ void fragment() {
 	float rough;
 	float spec = 0.45;
 	if (city) {
-		col = vec3(0.055, 0.055, 0.068) * (0.8 + 0.4 * n) * (0.92 + 0.16 * n2);
-		float mk = markings(p) * (0.75 + 0.25 * n2);
-		col = mix(col, vec3(0.78, 0.78, 0.74), mk * 0.92);
-		float puddle = smoothstep(0.56, 0.66, fbm(p * 0.09 + vec2(3.1, 7.7))) * smoothstep(0.3, 0.85, wet);
-		col *= mix(1.0, 0.55, wet);
-		col = mix(col, col * 0.35, puddle);
-		rough = mix(mix(0.78, 0.6, mk), 0.2, wet);
-		rough = mix(rough, 0.03, puddle);
-		spec = mix(0.45, 0.9, wet);
+		// Paved urban ground with tile joints
+		vec2 tile = fract(p / 1.6);
+		float joint = step(tile.x, 0.04) + step(tile.y, 0.04);
+		col = vec3(0.105, 0.105, 0.115) * (0.85 + 0.3 * n) * (1.0 - 0.25 * min(joint, 1.0));
+		float puddle = smoothstep(0.58, 0.68, fbm(p * 0.1 + vec2(1.3, 2.7))) * smoothstep(0.3, 0.85, wet);
+		col *= mix(1.0, 0.6, wet);
+		col = mix(col, col * 0.4, puddle);
+		rough = mix(0.8, 0.25, wet);
+		rough = mix(rough, 0.04, puddle);
+		spec = mix(0.45, 0.85, wet);
 	} else {
-		// Terrain: grass, soil and leaf litter
 		float g = fbm(p * 0.05);
 		float d = fbm(p * 0.21 + 5.0);
 		vec3 grass = mix(vec3(0.035, 0.07, 0.03), vec3(0.06, 0.1, 0.04), g);

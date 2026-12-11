@@ -13,8 +13,8 @@ const Fx := preload("res://scripts/fx.gd")
 
 const MASS := 1240.0
 const INERTIA := 1850.0
-const CG_FRONT := 1.25
-const CG_REAR := 1.35
+const CG_FRONT := 1.30
+const CG_REAR := 1.37
 const CG_HEIGHT := 0.48
 const GRAVITY := 9.81
 const MU_FRONT := 1.18
@@ -27,7 +27,7 @@ const REVERSE_RATIO := 3.3
 const FINAL_DRIVE := 4.1
 const EFFICIENCY := 0.85
 const IDLE_RPM := 900.0
-const REDLINE := 7600.0
+const REDLINE := 8000.0
 const MAX_STEER := 0.66
 const BRAKE_FORCE := 12000.0
 const AIR_DRAG := 0.42
@@ -35,8 +35,18 @@ const ROLL_RESIST := 180.0
 const HANDBRAKE_GRIP := 0.38
 const STEER_ASSIST := 0.8
 const SUBSTEPS := 4
+# Suspension
+const SPRING_K := 38000.0
+const DAMPER := 3000.0
+const SAG := MASS * GRAVITY / 4.0 / SPRING_K
+const PITCH_INERTIA := 1900.0
+const ROLL_INERTIA := 650.0
+const WHEELS := [Vector2(-0.8, -1.3), Vector2(0.8, -1.3), Vector2(-0.8, 1.37), Vector2(0.8, 1.37)]
 
 var skids: Node = null
+## Callable(x, z) -> ground height (sidewalks, bumps, ramps)
+var height_func: Callable
+var airborne := false
 var grip_scale := 1.0 # lowered on wet roads
 var lights_on := true
 var wind := Vector3.ZERO
@@ -74,6 +84,16 @@ var _long_accel := 0.0
 var _lat_accel := 0.0
 var _shift_timer := 0.0
 var _model: CarModel
+var _heave := 0.0
+var _heave_v := 0.0
+var _pitch := 0.0
+var _pitch_v := 0.0
+var _roll := 0.0
+var _roll_v := 0.0
+var _ground := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _ground_s := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _comp := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _fz := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 var _smoke: Array[CPUParticles3D] = []
 
 
@@ -90,7 +110,9 @@ func _ready() -> void:
 
 	_model = CarModel.new()
 	add_child(_model)
-	_model.build(Color(0.07, 0.2, 0.85))
+	_model.build(Color(0.08, 0.3, 0.9))
+	for i in 4:
+		_fz[i] = MASS * GRAVITY / 4.0
 
 	_head_spot = SpotLight3D.new()
 	_head_spot.position = Vector3(0, 0.75, -2.35)
@@ -116,8 +138,8 @@ func _ready() -> void:
 	_glow_light.light_energy = 2.0
 	add_child(_glow_light)
 
-	_smoke.append(_make_smoke(Vector3(-0.78, 0.25, 1.35)))
-	_smoke.append(_make_smoke(Vector3(0.78, 0.25, 1.35)))
+	_smoke.append(_make_smoke(Vector3(-0.8, 0.25, 1.37)))
+	_smoke.append(_make_smoke(Vector3(0.8, 0.25, 1.37)))
 
 
 func reset_to(pos: Vector3, new_heading: float) -> void:
@@ -126,6 +148,12 @@ func reset_to(pos: Vector3, new_heading: float) -> void:
 	rotation = Vector3(0.0, heading, 0.0)
 	vel2 = Vector2.ZERO
 	yaw_rate = 0.0
+	_heave = 0.0
+	_heave_v = 0.0
+	_pitch = 0.0
+	_pitch_v = 0.0
+	_roll = 0.0
+	_roll_v = 0.0
 	steer_angle = 0.0
 	gear = 1
 	rpm = IDLE_RPM
@@ -147,8 +175,10 @@ func rpm_fraction() -> float:
 
 func _physics_process(delta: float) -> void:
 	_update_controls(delta)
+	_sample_ground(delta)
 	var h := delta / SUBSTEPS
 	for i in SUBSTEPS:
+		_suspension(h)
 		_integrate(h)
 
 	var before := vel2
@@ -228,6 +258,57 @@ func _update_controls(delta: float) -> void:
 	steer_angle = move_toward(steer_angle, target, 4.0 * delta)
 
 
+func _sample_ground(delta: float) -> void:
+	var fwd := Vector3(-sin(heading), 0.0, -cos(heading))
+	var right := Vector3(cos(heading), 0.0, -sin(heading))
+	var rate := (1.5 + speed * 1.2) * delta
+	for i in 4:
+		var w: Vector2 = WHEELS[i]
+		var p := global_position + right * w.x - fwd * w.y
+		var g := 0.0
+		if height_func.is_valid():
+			g = height_func.call(p.x, p.z)
+		_ground[i] = g
+		_ground_s[i] = move_toward(_ground_s[i], g, rate)
+
+
+## Spring-damper per wheel; body heave, pitch and roll. Spring forces are the
+## tyre loads used by the grip model (so jumps and bumps affect handling).
+func _suspension(h: float) -> void:
+	var total := 0.0
+	var tp := 0.0
+	var tr := 0.0
+	for i in 4:
+		var w: Vector2 = WHEELS[i]
+		var mount := _heave + _pitch * (-w.y) + _roll * w.x
+		var c := _ground_s[i] - mount
+		var cdot := clampf((c - _comp[i]) / h, -2.5, 2.5)
+		_comp[i] = c
+		var f := 0.0
+		if c + SAG > 0.0:
+			f = SPRING_K * (c + SAG) + DAMPER * cdot
+			if c > 0.16:
+				f += SPRING_K * 8.0 * (c - 0.16)
+			f = maxf(f, 0.0)
+		_fz[i] = f
+		total += f
+		tp += f * (-w.y)
+		tr += f * w.x
+	airborne = total < 1.0
+	tp += MASS * _long_accel * CG_HEIGHT
+	tr += MASS * _lat_accel * CG_HEIGHT
+	_heave_v += (total / MASS - GRAVITY) * h
+	_heave += _heave_v * h
+	_pitch_v += tp / PITCH_INERTIA * h
+	_pitch_v -= _pitch_v * 1.5 * h
+	_pitch += _pitch_v * h
+	_roll_v += tr / ROLL_INERTIA * h
+	_roll_v -= _roll_v * 1.5 * h
+	_roll += _roll_v * h
+	_pitch = clampf(_pitch, -0.5, 0.5)
+	_roll = clampf(_roll, -0.5, 0.5)
+
+
 func _tire(alpha: float) -> float:
 	return sin(TIRE_C * atan(TIRE_B * alpha))
 
@@ -247,9 +328,8 @@ func _integrate(h: float) -> void:
 	var wf := Vector2(-sin(sa), -cos(sa))
 	var wr := Vector2(cos(sa), -sin(sa))
 
-	var wheelbase := CG_FRONT + CG_REAR
-	var fz_f := maxf(MASS * GRAVITY * CG_REAR / wheelbase - MASS * _long_accel * CG_HEIGHT / wheelbase, 800.0)
-	var fz_r := maxf(MASS * GRAVITY * CG_FRONT / wheelbase + MASS * _long_accel * CG_HEIGHT / wheelbase, 800.0)
+	var fz_f := minf(_fz[0] + _fz[1], MASS * GRAVITY * 1.6)
+	var fz_r := minf(_fz[2] + _fz[3], MASS * GRAVITY * 1.6)
 
 	# Contact point velocities (v + omega x r)
 	var rel_f := fwd * CG_FRONT
@@ -334,7 +414,12 @@ func _integrate(h: float) -> void:
 
 func _update_effects(delta: float) -> void:
 	_model.set_steer(steer_angle)
-	_model.set_lean(clampf(_lat_accel * 0.007, -0.08, 0.08), clampf(_long_accel * 0.006, -0.05, 0.05), delta)
+	var wy := PackedFloat32Array()
+	for i in 4:
+		var w: Vector2 = WHEELS[i]
+		var mount := _heave + _pitch * (-w.y) + _roll * w.x
+		wy.append(maxf(_ground_s[i], mount - SAG - 0.12) + 0.31)
+	_model.set_suspension(_heave, _pitch, _roll, wy)
 	_model.set_brake(braking or in_handbrake)
 	_model.set_headlights(lights_on, delta)
 	var lamp := clampf(_model._popup_angle / 1.3, 0.0, 1.0)
@@ -347,16 +432,16 @@ func _update_effects(delta: float) -> void:
 		_model.show_flame(_flame_t > 0.0)
 	for s in _smoke:
 		s.gravity = Vector3(wind.x * 3.0, 0.5, wind.z * 3.0)
-	var smoking := rear_slip > 0.35 and (speed > 2.0 or wheelspin)
+	var smoking := rear_slip > 0.35 and (speed > 2.0 or wheelspin) and not airborne
 	for s in _smoke:
 		s.emitting = smoking
 	if skids:
-		var rear_on := rear_slip > 0.3 and speed > 1.0
-		var front_on := front_slip > 0.5
-		skids.mark(0, to_global(Vector3(-0.78, 0, 1.35)), rear_on)
-		skids.mark(1, to_global(Vector3(0.78, 0, 1.35)), rear_on)
-		skids.mark(2, to_global(Vector3(-0.78, 0, -1.25)), front_on)
-		skids.mark(3, to_global(Vector3(0.78, 0, -1.25)), front_on)
+		var rear_on := rear_slip > 0.3 and speed > 1.0 and _fz[2] + _fz[3] > 100.0
+		var front_on := front_slip > 0.5 and _fz[0] + _fz[1] > 100.0
+		skids.mark(0, to_global(Vector3(-0.8, 0, 1.37)), rear_on)
+		skids.mark(1, to_global(Vector3(0.8, 0, 1.37)), rear_on)
+		skids.mark(2, to_global(Vector3(-0.8, 0, -1.3)), front_on)
+		skids.mark(3, to_global(Vector3(0.8, 0, -1.3)), front_on)
 
 
 func _make_smoke(pos: Vector3) -> CPUParticles3D:

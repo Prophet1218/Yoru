@@ -7,7 +7,7 @@ func _initialize() -> void:
 	root.add_child(c)
 	c.build()
 	print("MAPDUMP_BEGIN")
-	print("extent %f %f %f" % [City.EXTENT, City.PITCH, City.ROAD])
+	print("extent %f %f %f" % [City.EXTENT, City.SPACING, City.ROAD_W])
 	for key in c._boxes:
 		for xf: Transform3D in c._boxes[key]:
 			var s := xf.basis.get_scale()

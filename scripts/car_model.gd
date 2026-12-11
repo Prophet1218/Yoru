@@ -1,29 +1,29 @@
 extends Node3D
-## Detailed low-poly fictional 90s JDM fastback coupe, built from code:
-## lofted body and greenhouse, pop-up headlights, quad round taillights,
-## bronze wheels, wing, mirrors, skirts, diffuser, exhaust with flame.
+## Low-poly late-90s JDM GT coupe inspired by the R34 era (no badges):
+## boxy lofted body, notchback greenhouse, angular headlights, big front
+## intakes, quad round taillights, tall rear wing, gunmetal wheels.
 
 const Fx := preload("res://scripts/fx.gd")
 
 # Body stations: [z, half width, bottom y, top y]  (front is -Z)
 const HULL := [
-	[-2.25, 0.74, 0.32, 0.58],
-	[-2.18, 0.83, 0.26, 0.66],
-	[-1.95, 0.86, 0.23, 0.71],
-	[-1.35, 0.87, 0.22, 0.75],
-	[-0.70, 0.875, 0.22, 0.80],
-	[0.40, 0.88, 0.22, 0.83],
-	[1.40, 0.885, 0.23, 0.85],
-	[1.95, 0.87, 0.25, 0.86],
-	[2.20, 0.82, 0.30, 0.84],
-	[2.27, 0.76, 0.34, 0.78],
+	[-2.30, 0.80, 0.30, 0.62],
+	[-2.22, 0.87, 0.24, 0.70],
+	[-1.95, 0.89, 0.21, 0.75],
+	[-1.30, 0.89, 0.21, 0.79],
+	[-0.70, 0.89, 0.21, 0.82],
+	[0.40, 0.90, 0.21, 0.85],
+	[1.20, 0.92, 0.22, 0.88],
+	[1.90, 0.91, 0.24, 0.92],
+	[2.22, 0.88, 0.28, 0.92],
+	[2.30, 0.84, 0.32, 0.88],
 ]
 # Greenhouse stations: [z, half width, base y, top y]
 const CABIN := [
-	[-0.74, 0.80, 0.80, 0.81],
-	[-0.02, 0.70, 0.83, 1.24],
-	[0.95, 0.69, 0.84, 1.23],
-	[1.96, 0.80, 0.86, 0.875],
+	[-0.62, 0.79, 0.81, 0.82],
+	[0.05, 0.71, 0.84, 1.28],
+	[0.95, 0.70, 0.86, 1.27],
+	[1.58, 0.78, 0.89, 0.91],
 ]
 
 var body: Node3D
@@ -73,43 +73,39 @@ func build(paint: Color, lights_on: bool = true) -> void:
 	cabin.set_surface_override_material(1, paint_mat)
 	body.add_child(cabin)
 
-	# --- Front
-	_box(Vector3(1.66, 0.09, 0.22), Vector3(0, 0.25, -2.12), black) # splitter
-	_box(Vector3(0.95, 0.13, 0.04), Vector3(0, 0.42, -2.255), black) # intake
-	_box(Vector3(0.40, 0.11, 0.02), Vector3(0, 0.40, -2.275), plate) # plate
-	var amber := Fx.emissive(Color(1.0, 0.55, 0.1), 1.0 if lights_on else 0.15)
-	_box(Vector3(0.2, 0.05, 0.03), Vector3(-0.6, 0.47, -2.245), amber)
-	_box(Vector3(0.2, 0.05, 0.03), Vector3(0.6, 0.47, -2.245), amber)
-	# Pop-up headlights (hinged at the rear edge)
+	# --- Front: splitter, big intakes, angular headlights
+	_box(Vector3(1.72, 0.08, 0.24), Vector3(0, 0.24, -2.18), black)
+	_box(Vector3(0.95, 0.2, 0.04), Vector3(0, 0.44, -2.305), black)
+	_box(Vector3(0.28, 0.14, 0.04), Vector3(-0.62, 0.38, -2.29), black)
+	_box(Vector3(0.28, 0.14, 0.04), Vector3(0.62, 0.38, -2.29), black)
+	_box(Vector3(0.40, 0.1, 0.02), Vector3(0, 0.6, -2.31), plate)
+	_box(Vector3(0.7, 0.06, 0.03), Vector3(0, 0.66, -2.305), trim)
 	head_material = Fx.emissive(Color(1.0, 0.96, 0.86), 4.0 if lights_on else 0.0)
-	for sx: float in [-0.55, 0.55]:
-		var pivot := Node3D.new()
-		pivot.position = Vector3(sx, 0.715, -1.66)
-		body.add_child(pivot)
-		var pod := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(0.44, 0.09, 0.36)
-		pod.mesh = pm
-		pod.material_override = paint_mat
-		pod.position = Vector3(0, 0, -0.18)
-		pivot.add_child(pod)
-		var lens := MeshInstance3D.new()
-		var lm := BoxMesh.new()
-		lm.size = Vector3(0.38, 0.02, 0.3)
-		lens.mesh = lm
-		lens.material_override = head_material
-		lens.position = Vector3(0, 0.05, -0.18)
-		pivot.add_child(lens)
-		popups.append(pivot)
+	for sx: float in [-1.0, 1.0]:
+		var hl := MeshInstance3D.new()
+		var hm := BoxMesh.new()
+		hm.size = Vector3(0.5, 0.11, 0.2)
+		hl.mesh = hm
+		hl.material_override = head_material
+		hl.position = Vector3(sx * 0.56, 0.69, -2.2)
+		hl.rotation = Vector3(0.0, sx * 0.18, 0.0)
+		body.add_child(hl)
+	var amber := Fx.emissive(Color(1.0, 0.55, 0.1), 1.0 if lights_on else 0.15)
+	_box(Vector3(0.16, 0.05, 0.03), Vector3(-0.78, 0.5, -2.27), amber)
+	_box(Vector3(0.16, 0.05, 0.03), Vector3(0.78, 0.5, -2.27), amber)
+	# Hood vent + fender vents
+	_box(Vector3(0.55, 0.02, 0.32), Vector3(0, 0.8, -1.25), trim)
+	_box(Vector3(0.02, 0.1, 0.35), Vector3(-0.905, 0.6, -0.85), trim)
+	_box(Vector3(0.02, 0.1, 0.35), Vector3(0.905, 0.6, -0.85), trim)
 	# Mirrors
-	_box(Vector3(0.13, 0.08, 0.16), Vector3(-0.9, 0.93, -0.55), paint_mat)
-	_box(Vector3(0.13, 0.08, 0.16), Vector3(0.9, 0.93, -0.55), paint_mat)
+	_box(Vector3(0.13, 0.08, 0.16), Vector3(-0.92, 0.93, -0.45), paint_mat)
+	_box(Vector3(0.13, 0.08, 0.16), Vector3(0.92, 0.93, -0.45), paint_mat)
 	# Side skirts + rear diffuser
-	_box(Vector3(0.06, 0.08, 2.5), Vector3(-0.88, 0.27, 0.1), black)
-	_box(Vector3(0.06, 0.08, 2.5), Vector3(0.88, 0.27, 0.1), black)
-	_box(Vector3(1.4, 0.08, 0.22), Vector3(0, 0.28, 2.2), black)
+	_box(Vector3(0.06, 0.1, 2.5), Vector3(-0.9, 0.26, 0.05), black)
+	_box(Vector3(0.06, 0.1, 2.5), Vector3(0.9, 0.26, 0.05), black)
+	_box(Vector3(1.5, 0.09, 0.22), Vector3(0, 0.27, 2.24), black)
 	# Rear: garnish, quad round taillights, plate
-	_box(Vector3(1.38, 0.16, 0.02), Vector3(0, 0.66, 2.275), trim)
+	_box(Vector3(1.5, 0.2, 0.02), Vector3(0, 0.7, 2.305), trim)
 	_tail_idle = 1.6 if lights_on else 0.25
 	tail_material = Fx.emissive(Color(1.0, 0.06, 0.08), _tail_idle)
 	var tl := CylinderMesh.new()
@@ -122,15 +118,16 @@ func build(paint: Color, lights_on: bool = true) -> void:
 		t.mesh = tl
 		t.material_override = tail_material
 		t.rotation.x = PI * 0.5
-		t.position = Vector3(tx, 0.66, 2.29)
+		t.position = Vector3(tx, 0.7, 2.32)
 		body.add_child(t)
-	_box(Vector3(0.40, 0.11, 0.02), Vector3(0, 0.47, 2.29), plate)
-	# Wing with end plates
-	_box(Vector3(1.62, 0.035, 0.32), Vector3(0, 1.06, 2.02), black)
-	_box(Vector3(0.025, 0.16, 0.38), Vector3(-0.81, 1.03, 2.02), black)
-	_box(Vector3(0.025, 0.16, 0.38), Vector3(0.81, 1.03, 2.02), black)
-	_box(Vector3(0.05, 0.2, 0.1), Vector3(-0.55, 0.95, 2.02), black)
-	_box(Vector3(0.05, 0.2, 0.1), Vector3(0.55, 0.95, 2.02), black)
+	_box(Vector3(0.40, 0.11, 0.02), Vector3(0, 0.5, 2.32), plate)
+	# Tall GT wing on the trunk lid
+	_box(Vector3(1.6, 0.04, 0.3), Vector3(0, 1.2, 2.06), paint_mat)
+	_box(Vector3(1.62, 0.03, 0.12), Vector3(0, 1.235, 2.17), black)
+	_box(Vector3(0.025, 0.14, 0.34), Vector3(-0.8, 1.17, 2.06), black)
+	_box(Vector3(0.025, 0.14, 0.34), Vector3(0.8, 1.17, 2.06), black)
+	_box(Vector3(0.06, 0.28, 0.14), Vector3(-0.62, 1.04, 2.02), paint_mat)
+	_box(Vector3(0.06, 0.28, 0.14), Vector3(0.62, 1.04, 2.02), paint_mat)
 	# Exhaust + flame
 	var ex := MeshInstance3D.new()
 	var em := CylinderMesh.new()
@@ -141,7 +138,7 @@ func build(paint: Color, lights_on: bool = true) -> void:
 	ex.mesh = em
 	ex.material_override = chrome
 	ex.rotation.x = PI * 0.5
-	ex.position = Vector3(0.5, 0.3, 2.3)
+	ex.position = Vector3(0.5, 0.3, 2.34)
 	body.add_child(ex)
 	flame = MeshInstance3D.new()
 	var fq := QuadMesh.new()
@@ -155,7 +152,7 @@ func build(paint: Color, lights_on: bool = true) -> void:
 	fmat.albedo_color = Color(2.5, 1.2, 0.4)
 	fq.material = fmat
 	flame.mesh = fq
-	flame.position = Vector3(0.5, 0.32, 2.55)
+	flame.position = Vector3(0.5, 0.32, 2.6)
 	flame.visible = false
 	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(flame)
@@ -175,14 +172,14 @@ func build(paint: Color, lights_on: bool = true) -> void:
 	rim_mesh.rings = 1
 	var tyre := Fx.lit(Color(0.02, 0.02, 0.02), 0.9)
 	var rim := StandardMaterial3D.new()
-	rim.albedo_color = Color(0.55, 0.42, 0.2)
+	rim.albedo_color = Color(0.22, 0.23, 0.25)
 	rim.metallic = 0.9
 	rim.roughness = 0.3
 	var caliper := Fx.lit(Color(0.75, 0.05, 0.05), 0.5)
 	for i in 4:
 		var pivot := Node3D.new()
-		var x := -0.79 if i % 2 == 0 else 0.79
-		var z := -1.25 if i < 2 else 1.35
+		var x := -0.8 if i % 2 == 0 else 0.8
+		var z := -1.3 if i < 2 else 1.37
 		pivot.position = Vector3(x, 0.31, z)
 		add_child(pivot)
 		var w := MeshInstance3D.new()
@@ -208,6 +205,15 @@ func build(paint: Color, lights_on: bool = true) -> void:
 func set_steer(angle: float) -> void:
 	wheels[0].rotation.y = angle
 	wheels[1].rotation.y = angle
+
+
+## Suspension: body heave/pitch/roll and wheel heights (local y of each wheel centre).
+func set_suspension(heave: float, pitch: float, roll: float, wheel_y: PackedFloat32Array) -> void:
+	body.position.y = heave
+	body.rotation.x = pitch
+	body.rotation.z = roll
+	for i in mini(wheels.size(), wheel_y.size()):
+		wheels[i].position.y = wheel_y[i]
 
 
 func set_lean(roll: float, pitch: float, delta: float) -> void:

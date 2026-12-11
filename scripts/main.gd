@@ -13,8 +13,9 @@ const Atmosphere := preload("res://scripts/atmosphere.gd")
 const Traffic := preload("res://scripts/traffic.gd")
 const Pedestrians := preload("res://scripts/pedestrians.gd")
 const Train := preload("res://scripts/train.gd")
+const MapView := preload("res://scripts/map_view.gd")
 
-const PIXEL_SCALE := 2 # 3D is rendered at 1/PIXEL_SCALE resolution, then scaled up sharp
+const PIXEL_HEIGHT := 360 # 3D is rendered at 640x360-ish, then scaled up with sharp pixels
 const CAM_PITCH := -50.0
 const CAM_YAW := 30.0
 const CAM_DIST := 200.0 # far away + narrow FOV = almost orthographic look
@@ -34,6 +35,8 @@ var env: Environment
 var traffic: Traffic
 var peds: Pedestrians
 var train: Train
+var map_view: MapView
+var _view: TextureRect
 
 var _cam_target := Vector3.ZERO
 var _shake := 0.0
@@ -47,17 +50,21 @@ func _ready() -> void:
 	_setup_input()
 	DisplayServer.screen_set_keep_on(true)
 
-	var container := SubViewportContainer.new()
-	container.stretch = true
-	container.stretch_shrink = PIXEL_SCALE
-	container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(container)
-	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	viewport = SubViewport.new()
 	viewport.msaa_3d = Viewport.MSAA_DISABLED
 	viewport.positional_shadow_atlas_size = 4096
-	container.add_child(viewport)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(viewport)
+	_view = TextureRect.new()
+	_view.texture = viewport.get_texture()
+	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_view.stretch_mode = TextureRect.STRETCH_SCALE
+	_view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_view)
+	_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	get_viewport().size_changed.connect(_fit_view)
+	_fit_view()
 
 	world = Node3D.new()
 	viewport.add_child(world)
@@ -73,7 +80,8 @@ func _ready() -> void:
 	car = Car.new()
 	world.add_child(car)
 	car.skids = skids
-	car.reset_to(city.spawn_position, 0.0)
+	car.height_func = city.height_at
+	car.reset_to(city.spawn_position, city.spawn_heading)
 	car.crashed.connect(_on_crash)
 
 	traffic = Traffic.new()
@@ -112,6 +120,10 @@ func _ready() -> void:
 	touch = Touch.new()
 	ui.add_child(touch)
 	touch.reset_pressed.connect(_reset_car)
+	map_view = MapView.new()
+	ui.add_child(map_view)
+	map_view.setup(city)
+	touch.map_pressed.connect(map_view.toggle)
 	drift.banked.connect(_on_banked)
 	drift.failed.connect(hud.show_failed)
 	_load_best()
@@ -171,6 +183,7 @@ func _setup_input() -> void:
 	_action("reset_car", [_key(KEY_R), _btn(JOY_BUTTON_Y), _btn(JOY_BUTTON_BACK)])
 	_action("time_skip", [_key(KEY_T)])
 	_action("weather_next", [_key(KEY_Y)])
+	_action("map", [_key(KEY_M), _btn(JOY_BUTTON_START)])
 
 
 func _action(action_name: String, events: Array) -> void:
@@ -215,6 +228,8 @@ func _physics_process(delta: float) -> void:
 		atmo.skip_hour()
 	if Input.is_action_just_pressed("weather_next"):
 		atmo.next_weather()
+	if Input.is_action_just_pressed("map"):
+		map_view.toggle()
 	car.grip_scale = lerpf(1.0, 0.74, atmo.wetness)
 	car.lights_on = atmo.night > 0.3 or atmo.fog > 0.4 or atmo.rain > 0.45
 	car.wind = Vector3(atmo.wind_dir.x, 0.0, atmo.wind_dir.y) * atmo.wind
@@ -267,6 +282,7 @@ func _process(delta: float) -> void:
 
 	touch.visible = Input.get_connected_joypads().is_empty()
 	hud.update_from(car, drift, maxi(_best, drift.total), delta, atmo)
+	map_view.update_player(p, car.heading)
 
 
 func _on_crash(impact: float) -> void:
@@ -284,21 +300,20 @@ func _on_banked(points: int) -> void:
 
 ## Put the car back on the nearest road, pointing along it.
 func _reset_car() -> void:
-	var p := car.global_position
-	var P := City.PITCH
-	var ext := City.EXTENT
-	var rx := clampf(roundf(p.x / P) * P, 0.0, ext)
-	var rz := clampf(roundf(p.z / P) * P, 0.0, ext)
-	var pos: Vector3
-	var h: float
-	if absf(p.x - rx) < absf(p.z - rz):
-		pos = Vector3(rx, 0.0, clampf(p.z, 0.0, ext))
-		h = 0.0 if cos(car.heading) >= 0.0 else PI
-	else:
-		pos = Vector3(clampf(p.x, 0.0, ext), 0.0, rz)
-		h = PI * 0.5 if sin(car.heading) >= 0.0 else -PI * 0.5
+	var r: Array = city.nearest_road(car.global_position)
+	var pos: Vector3 = r[0]
+	var dir: Vector3 = r[1]
+	var fwd := Vector3(-sin(car.heading), 0.0, -cos(car.heading))
+	if dir.dot(fwd) < 0.0:
+		dir = -dir
 	drift.fail()
-	car.reset_to(pos, h)
+	car.reset_to(pos, atan2(-dir.x, -dir.z))
+
+
+func _fit_view() -> void:
+	var s := get_viewport().get_visible_rect().size
+	var aspect := s.x / maxf(s.y, 1.0)
+	viewport.size = Vector2i(int(round(PIXEL_HEIGHT * aspect)), PIXEL_HEIGHT)
 
 
 func _load_best() -> void:
