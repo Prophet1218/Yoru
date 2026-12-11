@@ -3,6 +3,7 @@ extends Node3D
 ## LEFT side (Japan) through the grid and around the expressway loop.
 
 const CarModel := preload("res://scripts/car_model.gd")
+const Kenney := preload("res://scripts/kenney.gd")
 const Fx := preload("res://scripts/fx.gd")
 
 const CYCLE := 24.0
@@ -166,12 +167,14 @@ func _make_car(color: Color, kind: int) -> Dictionary:
 	body.add_child(cs)
 	var m := CarModel.new()
 	body.add_child(m)
-	if kind == 1:
-		m.build_van(color)
-	else:
-		m.build(color, true)
-	if kind == 2:
-		m.add_taxi_sign()
+	var model: String = "taxi" if kind == 2 else Kenney.TRAFFIC[_rng.randi() % Kenney.TRAFFIC.size()]
+	if not m.build_kenney(model, true):
+		if kind == 1:
+			m.build_van(color)
+		else:
+			m.build(color, true)
+		if kind == 2:
+			m.add_taxi_sign()
 	add_child(body)
 	return {"body": body, "model": m, "speed": 0.0, "pos": Vector3.ZERO, "fwd": Vector3.FORWARD}
 

@@ -15,6 +15,7 @@ const LedShader := preload("res://shaders/led.gdshader")
 const FadeShader := preload("res://shaders/fade.gdshader")
 const RoadShader := preload("res://shaders/road.gdshader")
 const Terrain := preload("res://scripts/terrain.gd")
+const Kenney := preload("res://scripts/kenney.gd")
 
 const GRID := 6 # cells per side
 const SPACING := 60.0
@@ -167,6 +168,7 @@ func _setup_materials() -> void:
 	_mats["port"] = Fx.lit(Color(0.16, 0.16, 0.17))
 	_mats["grass"] = Fx.lit(Color(0.05, 0.11, 0.07))
 	_mats["pole"] = Fx.lit(Color(0.12, 0.12, 0.14), 0.5)
+	_mats["wire"] = Fx.lit(Color(0.02, 0.02, 0.025), 0.6)
 	_mats["concrete"] = Fx.lit(Color(0.3, 0.3, 0.32))
 	_mats["barrier"] = Fx.lit(Color(0.42, 0.42, 0.44))
 	_mats["rail"] = _metal(Color(0.65, 0.66, 0.7))
@@ -605,6 +607,22 @@ func _multimesh(mesh: Mesh, xforms: Array, mat: Material, shadows: bool) -> Mult
 	return mmi
 
 
+func _parked_car(m) -> void:
+	if not m.build_kenney(Kenney.PARKED[_rng.randi() % Kenney.PARKED.size()], false):
+		m.build(CAR_COLORS[_rng.randi() % CAR_COLORS.size()], false)
+
+
+## Kenney models batched by cell: kit/model -> [Transform3D]
+var _kprops := {}
+
+
+func kprop(kit: String, model: String, xf: Transform3D) -> void:
+	var key := kit + "/" + model
+	if not _kprops.has(key):
+		_kprops[key] = []
+	_kprops[key].append(xf)
+
+
 ## Splits a batch into 256 m cells so the camera only draws nearby ones.
 func _cells(list: Array, nested: bool) -> Array:
 	var buckets := {}
@@ -662,6 +680,17 @@ func _flush() -> void:
 			mmi.multimesh = mm
 			mmi.material_override = fol
 			add_child(mmi)
+	for key in _kprops:
+		var parts: PackedStringArray = (key as String).split("/")
+		var ms: Array = Kenney.meshes(parts[0], parts[1])
+		for part in _cells(_kprops[key], false):
+			for pair in ms:
+				var local: Transform3D = pair[1]
+				var xs := []
+				for xf: Transform3D in part:
+					xs.append(xf * local)
+				var mmi := _multimesh(pair[0], xs, null, true)
+				mmi.material_override = null
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
 	for mode in _leds:
@@ -1502,7 +1531,7 @@ func _garage(o: Transform3D, w: float, d: float) -> void:
 			if _rng.randf() < 0.6:
 				var m := CarModel.new()
 				add_child(m)
-				m.build(CAR_COLORS[_rng.randi() % CAR_COLORS.size()], false)
+				_parked_car(m)
 				m.position = o * Vector3(_rng.randf_range(-w * 0.3, w * 0.3), l * 3.0 + 0.18, _rng.randf_range(-d * 0.25, d * 0.25))
 				m.rotation.y = _rng.randf() * TAU
 	var f: Array = _facades(o, w, d)[0]
@@ -1711,7 +1740,7 @@ func _parking_lot(o: Transform3D, size: float) -> void:
 			if _rng.randf() < 0.35 and x < size * 0.5 - 4.0:
 				var m := CarModel.new()
 				add_child(m)
-				m.build(CAR_COLORS[_rng.randi() % CAR_COLORS.size()], false)
+				_parked_car(m)
 				var cp := o * Vector3(x + 1.45, 0.0, row * (size * 0.5 - 3.0))
 				m.position = cp
 				m.rotation.y = yaw + (0.0 if _rng.randf() < 0.5 else PI)

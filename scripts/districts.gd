@@ -5,6 +5,7 @@ extends RefCounted
 ## hills and distant scenery. Uses the batching helpers of city.gd.
 
 const RoadShader := preload("res://shaders/road.gdshader")
+const Kenney := preload("res://scripts/kenney.gd")
 const WaterShader := preload("res://shaders/water.gdshader")
 
 const VIA_Z := 120.0 # elevated railway runs along this line
@@ -886,10 +887,14 @@ static func _chevrons(c, s: PackedVector3Array, hw: float, gaps: Array) -> void:
 		last_sign = i
 
 
+static var _use_kenney := false
+
+
 static func _island_scenery(c) -> void:
 	var t = c.terrain
 	if t == null:
 		return
+	_use_kenney = Kenney.available("nature-kit", "tree_default")
 	var rng: RandomNumberGenerator = c._rng
 	var noise := FastNoiseLite.new()
 	noise.seed = 77
@@ -915,8 +920,23 @@ static func _island_scenery(c) -> void:
 		var size := rng.randf_range(0.9, 1.5)
 		if c.near_road(x, z, 4.0 + size * 3.0):
 			continue
-		var type: String = "pine" if (h > 65.0 or rng.randf() < 0.45) else c.random_tree_type(false)
-		c.tree(Vector3(x, h - 0.25, z), type, size, c.near_road(x, z, 30.0))
+		var solid: bool = c.near_road(x, z, 30.0)
+		if _use_kenney:
+			var list: Array = Kenney.TREES_HIGH if (h > 65.0 or rng.randf() < 0.35) else (Kenney.TREES_FALL if rng.randf() < 0.28 else Kenney.TREES_LOW)
+			var model: String = list[rng.randi() % list.size()]
+			var sc := rng.randf_range(5.5, 8.0) * size
+			c.kprop("nature-kit", model, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * sc), Vector3(x, h - 0.3, z)))
+			if solid:
+				c.collide(Vector3(x, h + 1.0, z), Vector3(0.6, 2.0, 0.6))
+			if rng.randf() < 0.3:
+				var bm: String = Kenney.BUSHES[rng.randi() % Kenney.BUSHES.size()]
+				var bx := x + rng.randf_range(-4.0, 4.0)
+				var bz := z + rng.randf_range(-4.0, 4.0)
+				if not c.near_road(bx, bz, 2.5):
+					c.kprop("nature-kit", bm, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(4.0, 7.0)), Vector3(bx, t.height(bx, bz) - 0.2, bz)))
+		else:
+			var type: String = "pine" if (h > 65.0 or rng.randf() < 0.45) else c.random_tree_type(false)
+			c.tree(Vector3(x, h - 0.25, z), type, size, solid)
 	# Rocks on the steep slopes
 	for k in 6000:
 		var x := rng.randf_range(b.position.x, b.end.x)
@@ -932,9 +952,14 @@ static func _island_scenery(c) -> void:
 		if c.near_road(x, z, 5.0):
 			continue
 		var sz: float = rng.randf_range(1.5, 5.0)
-		c.add_box("rock", Vector3(x, h + sz * 0.15, z), Vector3(sz, sz * 0.7, sz * rng.randf_range(0.7, 1.4)), rng.randf() * TAU)
+		if _use_kenney:
+			var rm: String = Kenney.ROCKS[rng.randi() % Kenney.ROCKS.size()]
+			c.kprop("nature-kit", rm, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * sz * 2.2), Vector3(x, h - 0.4, z)))
+		else:
+			c.add_box("rock", Vector3(x, h + sz * 0.15, z), Vector3(sz, sz * 0.7, sz * rng.randf_range(0.7, 1.4)), rng.randf() * TAU)
 	_villages(c, rng)
 	_landmarks(c, rng)
+	_utility_poles(c, rng)
 
 
 ## Small villages along the coastal and mountain roads (houses, a shop, lamps).
@@ -987,6 +1012,11 @@ static func _village(c, s: PackedVector3Array, centre: int, hw: float, rng: Rand
 				shop_done = true
 			elif rng.randf() < 0.12:
 				c._izakaya(o, w, d)
+			elif rng.randf() < 0.4 and Kenney.available("city-kit-commercial", "building-a"):
+				var bm: String = Kenney.BUILDINGS[rng.randi() % Kenney.BUILDINGS.size()]
+				var bs := minf(w, d) / 0.95
+				c.kprop("city-kit-commercial", bm, Transform3D(basis.scaled(Vector3.ONE * bs), o.origin))
+				c.collide(o.origin + Vector3(0, 2.0, 0), Vector3(w * 0.9, 4.0, d * 0.9), atan2(-l.x, -l.z))
 			else:
 				c._house(o, w, d)
 			var ph := hi - lo + 0.6
@@ -1047,6 +1077,26 @@ static func _landmarks(c, rng: RandomNumberGenerator) -> void:
 					i += 90
 				else:
 					i += 20
+	# Roadworks on the shoulder of a mountain road (Kenney city kit)
+	if Kenney.available("city-kit-roads", "construction-barrier"):
+		var done := 0
+		for r in t.roads:
+			if int(r["mode"]) != 0 or done >= 3:
+				continue
+			var s: PackedVector3Array = r["s"]
+			var hw: float = float(r["width"]) * 0.5
+			var i := s.size() / 3 + done * 40
+			var tg := tangent(s, i, false)
+			var l := left_of(tg)
+			var yaw := atan2(tg.x, tg.z)
+			for k in 5:
+				var p := s[i + k * 2] + l * (hw + 1.6)
+				c.kprop("city-kit-roads", "construction-barrier", Transform3D(Basis(Vector3.UP, yaw + PI * 0.5).scaled(Vector3.ONE * 8.0), p))
+			c.kprop("city-kit-roads", "construction-light", Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * 8.0), s[i - 2] + l * (hw + 1.6)))
+			c.omni(s[i - 2] + l * (hw + 1.6) + Vector3(0, 2.0, 0), Color(1.0, 0.6, 0.15), 2.0, 9.0)
+			for k in 4:
+				c.kprop("city-kit-roads", "construction-cone", Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 8.0), s[i - 6 + k * 5] + l * (hw - 0.4)))
+			done += 1
 	# Lighthouse on the northern cape
 	var best := Vector3.ZERO
 	var x := -400.0
@@ -1086,3 +1136,40 @@ static func _turbine(c, base: Vector3, yaw: float) -> void:
 		c.add_box_xf("plaster", Transform3D(basis, hub + dir * 6.5))
 	c.add_box("aviation", base + Vector3(0, 29.6, 0), Vector3(0.5, 0.5, 0.5))
 	c.collide(base + Vector3(0, 1.0, 0), Vector3(1.6, 2.0, 1.6))
+
+
+## Japanese utility poles with wires along the coastal and country roads.
+static func _utility_poles(c, rng: RandomNumberGenerator) -> void:
+	if not Kenney.available("city-kit-roads", "electricity-pole-single"):
+		return
+	var t = c.terrain
+	for r in t.roads:
+		if int(r["mode"]) != 0 or float(r["width"]) < 10.0:
+			continue
+		var s: PackedVector3Array = r["s"]
+		var hw: float = float(r["width"]) * 0.5
+		var prev := Vector3.INF
+		var i := 10
+		while i < s.size() - 10:
+			var tg := tangent(s, i, false)
+			var l := left_of(tg)
+			var p := s[i] + l * (hw + 3.2)
+			if c.ZONE.has_point(Vector2(p.x, p.z)) or c.near_road(p.x, p.z, 1.5):
+				prev = Vector3.INF
+				i += 17
+				continue
+			p.y = t.height(p.x, p.z)
+			var yaw := atan2(l.x, l.z)
+			c.kprop("city-kit-roads", "electricity-pole-single", Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * 18.0), p))
+			c.collide(p + Vector3(0, 1.0, 0), Vector3(0.5, 2.0, 0.5))
+			var top := p + Vector3(0, 8.9, 0)
+			if prev != Vector3.INF and prev.distance_to(top) < 60.0:
+				var mid := (prev + top) * 0.5 + Vector3(0, -0.5, 0)
+				var dv := top - prev
+				var wy := atan2(dv.x, dv.z)
+				var pitch := atan2(-dv.y, Vector2(dv.x, dv.z).length())
+				for off: float in [-1.4, 1.4]:
+					var o := Basis(Vector3.UP, yaw) * Vector3(0, 0, off)
+					c.add_box_xf("wire", Transform3D(Basis(Vector3.UP, wy) * Basis(Vector3.RIGHT, pitch) * Basis.from_scale(Vector3(0.04, 0.04, dv.length())), mid + o))
+			prev = top
+			i += 17

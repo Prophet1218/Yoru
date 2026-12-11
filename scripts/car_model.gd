@@ -4,6 +4,7 @@ extends Node3D
 ## intakes, quad round taillights, tall rear wing, gunmetal wheels.
 
 const Fx := preload("res://scripts/fx.gd")
+const Kenney := preload("res://scripts/kenney.gd")
 
 # Body stations: [z, half width, bottom y, top y]  (front is -Z)
 const HULL := [
@@ -306,6 +307,43 @@ func build_gltf(paint: Color, lights_on: bool = true) -> bool:
 	flame.visible = false
 	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(flame)
+	return true
+
+
+## Traffic / parked car from the Kenney car kit (faces +Z with its left at +X:
+## turned to face -Z). Adds emissive head and tail lights.
+const KENNEY_SCALE := 1.45
+
+
+func build_kenney(model: String, lights_on: bool = true) -> bool:
+	var sc := Kenney.scene("car-kit", model)
+	if sc == null:
+		return false
+	_lights_on = lights_on
+	body = Node3D.new()
+	body.name = "Body"
+	add_child(body)
+	var inst: Node3D = sc.instantiate()
+	inst.rotation.y = PI
+	inst.scale = Vector3.ONE * KENNEY_SCALE
+	body.add_child(inst)
+	var named := {}
+	for ch in inst.get_children():
+		named[String(ch.name)] = ch
+	for key in ["wheel-front-left", "wheel-front-right", "wheel-back-left", "wheel-back-right"]:
+		if named.has(key):
+			wheels.append(named[key])
+		else:
+			var dummy := Node3D.new()
+			inst.add_child(dummy)
+			wheels.append(dummy)
+	var half := 1.3 * KENNEY_SCALE
+	head_material = Fx.emissive(Color(1.0, 0.96, 0.86), 4.0 if lights_on else 0.0)
+	_tail_idle = 1.6 if lights_on else 0.25
+	tail_material = Fx.emissive(Color(1.0, 0.06, 0.08), _tail_idle)
+	for sx: float in [-0.62, 0.62]:
+		_box(Vector3(0.32, 0.14, 0.05), Vector3(sx, 0.62, -half - 0.02), head_material)
+		_box(Vector3(0.3, 0.14, 0.05), Vector3(sx, 0.7, half + 0.02), tail_material)
 	return true
 
 
