@@ -644,6 +644,13 @@ static func _scenery(c, loop: PackedVector3Array) -> void:
 			continue
 		var touge := x > 413.0
 		c.tree(Vector3(x, 0.0, z), c.random_tree_type(false), rng.randf_range(0.8, 1.4) if touge else rng.randf_range(0.7, 1.1))
+	# Dense forest on the mountain
+	for k in 2400:
+		var x := rng.randf_range(416.0, 735.0)
+		var z := rng.randf_range(-80.0, 405.0)
+		if c.near_road(x, z, 4.0) or absf(z - VIA_Z) < 6.0:
+			continue
+		c.tree(Vector3(x, 0.0, z), "pine" if rng.randf() < 0.65 else c.random_tree_type(false), rng.randf_range(0.9, 1.5))
 	# Hills in the mountain area
 	for k in 90:
 		var x := rng.randf_range(430.0, 730.0)
