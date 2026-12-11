@@ -86,7 +86,7 @@ func _build_signals() -> void:
 	for ni in _city.nodes.size():
 		if not _city.node_signal[ni]:
 			continue
-		var g := ni % 4
+		var g: int = ni % 4
 		for ei in _city.node_edges[ni]:
 			var e: Dictionary = _city.edges[ei]
 			var s: PackedVector3Array = e["s"]
