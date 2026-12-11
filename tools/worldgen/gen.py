@@ -1,6 +1,10 @@
 """Yoru island generator: terrain heightmap + island roads -> world/terrain.bin, world/world.json.
-Run: python3 tools/worldgen/gen.py [preview.png]"""
-import json, sys, math
+
+If world/design/yoru_map.json exists (made with tools/terkepszerkeszto.html) the island
+is built from it; otherwise from the procedural island below.
+Run: python3 tools/worldgen/gen.py [preview.png]
+     python3 tools/worldgen/gen.py --export-design out.json   (procedural island -> editor format)"""
+import json, sys, math, os, base64
 import numpy as np
 from scipy import ndimage
 
@@ -190,20 +194,128 @@ def bilinear(H, x, z):
     return (H[iz, ix] * (1 - tx) * (1 - tz) + H[iz, ix + 1] * tx * (1 - tz)
             + H[iz + 1, ix] * (1 - tx) * tz + H[iz + 1, ix + 1] * tx * tz)
 
+DESIGN_PATH = "world/design/yoru_map.json"
+DX0, DZ0, DSTEP, DNX, DNZ = -1900.0, -2600.0, 16.0, 270, 239
+ROAD_TYPES = {
+    "autopalya": dict(mode=1, width=20, rails="barrier", lamps="sodium"),
+    "hegyi": dict(mode=0, width=9, rails="rail", lamps="touge"),
+    "parti": dict(mode=0, width=11, rails="rail", lamps="touge"),
+}
+
+
+def road_type(r):
+    if r["mode"] == 1:
+        return "autopalya"
+    return "hegyi" if r["width"] < 10 else "parti"
+
+
+def zone_weight(x, z):
+    zx = np.maximum(np.maximum(ZONE[0] - x, x - ZONE[2]), 0)
+    zz = np.maximum(ZONE[1] - z, 0)
+    inside = (x > ZONE[0]) & (x < ZONE[2]) & (z > ZONE[1])
+    return np.where(inside, 0.0, smoothstep(0, 320, np.sqrt(zx * zx + zz * zz))), inside
+
+
+def load_design():
+    if not os.path.exists(DESIGN_PATH):
+        return None
+    d = json.load(open(DESIGN_PATH))
+    raw = base64.b64decode(d["heights"])
+    h = np.frombuffer(raw, dtype="<i2").astype(np.float64).reshape(int(d["nz"]), int(d["nx"])) / 4.0
+    roads = []
+    for i, r in enumerate(d["roads"]):
+        t = ROAD_TYPES.get(r.get("type", "parti"), ROAD_TYPES["parti"])
+        pts = [tuple(map(float, p)) for p in r["pts"]]
+        if len(pts) >= 2:
+            roads.append(dict(name=r.get("name") or f"{r.get('type', 'ut')}_{i}", pts=pts, **t))
+    return dict(h=h, x0=float(d["x0"]), z0=float(d["z0"]), step=float(d["step"]), roads=roads)
+
+
+def sample_grid(G, gx0, gz0, gstep, x, z):
+    nz, nx = G.shape
+    fx = np.clip((x - gx0) / gstep, 0, nx - 1.001); fz = np.clip((z - gz0) / gstep, 0, nz - 1.001)
+    ix = fx.astype(int); iz = fz.astype(int); tx = fx - ix; tz = fz - iz
+    return (G[iz, ix] * (1 - tx) * (1 - tz) + G[iz, ix + 1] * tx * (1 - tz)
+            + G[iz + 1, ix] * (1 - tx) * tz + G[iz + 1, ix + 1] * tx * tz)
+
+
+def resolve_roads(defs):
+    """Control points -> splines. Expressways first; road ends snap onto the loop or
+    exactly onto an earlier road so junctions always connect."""
+    order = sorted(range(len(defs)), key=lambda i: 0 if defs[i]["mode"] == 1 else 1)
+    loop = catmull(LOOP_PTS, True, 2.0)
+    done = []
+    for i in order:
+        r = dict(defs[i])
+        pts = [tuple(p) for p in r["pts"]]
+        for end in (0, -1):
+            p = np.array(pts[end], float)
+            if np.min(np.linalg.norm(loop - p, axis=1)) < 45:
+                pts = snap_to_loop(pts) if end == 0 else snap_to_loop(pts[::-1])[::-1]
+                continue
+            best = None
+            for o in done:
+                d = np.linalg.norm(o["sp"] - p, axis=1); j = int(np.argmin(d))
+                if d[j] < 30 and (best is None or d[j] < best[0]):
+                    best = (d[j], o["sp"][j])
+            if best is not None:
+                pts[end] = tuple(best[1])
+        r["pts"] = pts
+        r["sp"] = catmull(pts, False, 2.0)
+        done.append(r)
+    return done
+
+
+def export_design(path):
+    xs = X0 + np.arange(NX) * STEP; zs = Z0 + np.arange(NZ) * STEP
+    X, Z = np.meshgrid(xs, zs)
+    defs = [dict(r, pts=r["pts"] or touge_yoru()) for r in ROADS]
+    rmask = np.ones(X.shape, bool)
+    for r in resolve_roads(defs):
+        sp = r["sp"]
+        rmask[np.round((sp[:, 1] - Z0) / STEP).astype(int), np.round((sp[:, 0] - X0) / STEP).astype(int)] = False
+    rdist = ndimage.distance_transform_edt(rmask, sampling=STEP)
+    _, _, _, Hf = fields(X, Z, rdist)
+    dx = DX0 + np.arange(DNX) * DSTEP; dz = DZ0 + np.arange(DNZ) * DSTEP
+    DXg, DZg = np.meshgrid(dx, dz)
+    h = bilinear(Hf, DXg, DZg)
+    q = np.clip(np.round(h * 4), -32000, 32000).astype("<i2")
+    out = {"version": 1, "x0": DX0, "z0": DZ0, "step": DSTEP, "nx": DNX, "nz": DNZ,
+           "heights": base64.b64encode(q.tobytes()).decode(),
+           "roads": [{"name": r["name"], "type": road_type(r), "pts": [[round(float(a), 1), round(float(b), 1)] for a, b in r["pts"]]} for r in defs]}
+    json.dump(out, open(path, "w"), separators=(",", ":"))
+    print("design exported", path)
+
+
 def main(preview=None):
     xs = X0 + np.arange(NX) * STEP; zs = Z0 + np.arange(NZ) * STEP
     X, Z = np.meshgrid(xs, zs)
-    splines = []
+    design = load_design()
+    defs = design["roads"] if design else [dict(r, pts=r["pts"] or touge_yoru()) for r in ROADS]
+    resolved = resolve_roads(defs)
     rmask = np.ones(X.shape, bool)
-    for r in ROADS:
-        sp = catmull(snap_to_loop(r["pts"] if r["pts"] else touge_yoru()), False, 2.0)
-        splines.append(sp)
-        ix = np.round((sp[:, 0] - X0) / STEP).astype(int); iz = np.round((sp[:, 1] - Z0) / STEP).astype(int)
+    for r in resolved:
+        sp = r["sp"]
+        ix = np.clip(np.round((sp[:, 0] - X0) / STEP).astype(int), 0, NX - 1)
+        iz = np.clip(np.round((sp[:, 1] - Z0) / STEP).astype(int), 0, NZ - 1)
         rmask[iz, ix] = False
     rdist = ndimage.distance_transform_edt(rmask, sampling=STEP)
-    e, fz, Hl, Hf = fields(X, Z, rdist)
+    if design:
+        fz, inside = zone_weight(X, Z)
+        hb = sample_grid(design["h"], design["x0"], design["z0"], design["step"], X, Z)
+        # roads always stand on land
+        hb = np.where(rdist < 40, np.maximum(hb, (1.5 - np.maximum(rdist - 20, 0) * 0.2) * np.clip(fz * 3, 0, 1)), hb)
+        hb = np.where(inside & (Z < SEA_Z), 0.0, hb)
+        Hl = ndimage.gaussian_filter(hb, 3.0)
+        Hl = np.where(inside & (Z < SEA_Z), 0.0, Hl)
+        land = hb > 0.5
+        detail = (fbm(X, Z, 240, 3, 41) - 0.5) * np.clip(hb / 50, 0, 1) * 12 + (fbm(X, Z, 70, 2, 43) - 0.5) * np.clip(hb / 30, 0, 1) * 3
+        Hf = np.where(land & ~(inside & (Z < SEA_Z)), hb + detail * fz, hb)
+    else:
+        e, fz, Hl, Hf = fields(X, Z, rdist)
     roads = []
-    for r, s in zip(ROADS, splines):
+    for r in resolved:
+        s = r["sp"]
         y = bilinear(Hl, s[:, 0], s[:, 1])
         # smooth along the road then limit the grade
         k = 15
@@ -309,4 +421,7 @@ def render(H, roads, path):
     im.save(path)
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else None)
+    if len(sys.argv) > 2 and sys.argv[1] == "--export-design":
+        export_design(sys.argv[2])
+    else:
+        main(sys.argv[1] if len(sys.argv) > 1 else None)

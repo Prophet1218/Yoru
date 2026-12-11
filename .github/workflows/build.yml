@@ -17,6 +17,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A térképszerkesztőből feltöltött world/design/yoru_map.json-ből újragenerálja
+      # a szigetet, és visszacommitolja a world/ fájlokat (pull után PC-n is megvan).
+      - uses: actions/setup-python@v5
+        if: hashFiles('world/design/yoru_map.json') != ''
+        with:
+          python-version: "3.12"
+      - name: Generate world from the map editor file
+        if: hashFiles('world/design/yoru_map.json') != ''
+        run: |
+          pip install --quiet numpy scipy pillow
+          python3 tools/worldgen/gen.py
+          python3 tools/worldgen/build_editor.py
+          if [ -n "$(git status --porcelain world tools/terkepszerkeszto.html)" ]; then
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add world tools/terkepszerkeszto.html
+            git commit -m "Világ generálva a térképszerkesztőből [skip ci]"
+            git push
+          fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

@@ -119,6 +119,13 @@ a **Releases** oldalon jelenik meg (`Yoru-<verzió>.apk`). Az aláíró kulcs a
 `ci/yoru.keystore` (személyes használatra, így minden build frissítésként
 települ a korábbira).
 
+## Térképszerkesztő
+
+1. Nyisd meg böngészőben a `tools/terkepszerkeszto.html` fájlt (dupla katt a fájlra a Yoru mappában).
+2. Ecsettel emelheted, süllyesztheted, simíthatod a hegyeket, festhetsz szárazföldet és tengert, és pontokból utakat rajzolhatsz. A városi rész zárolt.
+3. **Exportálás fájlba** → a `yoru_map.json` a Letöltések mappába kerül. Másold ide: `world/design/yoru_map.json`.
+4. Commit és push a GitHub Desktoppal. A GitHub legenerálja belőle a szigetet, visszatölti a `world/` fájlokat, és elkészíti az APK-t. Pár perc múlva **Pull origin**, és F5-tel kipróbálhatod.
+
 ## Források
 
 - Autómodell: ["Nissan GTR"](https://sketchfab.com) – David Sirera, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
