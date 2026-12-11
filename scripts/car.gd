@@ -32,13 +32,21 @@ const MAX_STEER := 0.66
 const BRAKE_FORCE := 12000.0
 const AIR_DRAG := 0.3
 const ROLL_RESIST := 180.0
-const HANDBRAKE_GRIP := 0.38
-const STEER_ASSIST := 0.65
+const HANDBRAKE_GRIP := 0.55
+const STEER_ASSIST := 0.4
 ## Body slip angle (rad) beyond which the car is gently turned back (no spin-outs)
-const MAX_SLIP := 1.25
+const MAX_SLIP := 0.85
 ## Arcade power multiplier and drift helper
 const POWER := 1.6
-const DRIFT_HELP := 1.6
+const DRIFT_HELP := 0.0
+## Arcade drift model (tuned in a simulation of this file):
+const YAW_K := 3.0 # how strongly the yaw rate follows the steering input
+const YAW_MAX := 2.4 # rad/s at full lock
+const GRIP_YAW := 11.5 # yaw target limited to what the tyres can hold (m/s^2)
+const DRIFT_YAW := 0.8 # extra rotation allowed while drifting
+const VEL_ALIGN := 0.6 # rad/s the velocity turns towards the nose while drifting (keeps momentum)
+const DRIFT_GRIP_THROTTLE := 0.55 # rear side grip in a drift on full throttle
+const DRIFT_GRIP_LIFT := 0.8 # ...and off the throttle
 const SUBSTEPS := 4
 # Suspension
 const SPRING_K := 38000.0
@@ -81,6 +89,7 @@ var rear_slip := 0.0
 var front_slip := 0.0
 var wheelspin := false
 var boost := 0.0 # turbo boost 0..1
+var drift_amount := 0.0 # 0..1, ramps up while the car is sliding
 
 var _recent_load := 0.0
 var _flame_t := 0.0
@@ -154,6 +163,7 @@ func _ready() -> void:
 
 func reset_to(pos: Vector3, new_heading: float) -> void:
 	heading = new_heading
+	drift_amount = 0.0
 	base_y = base_func.call(pos.x, pos.z) if base_func.is_valid() else 0.0
 	global_position = Vector3(pos.x, base_y, pos.z)
 	rotation = Vector3(0.0, heading, 0.0)
@@ -259,6 +269,11 @@ func _update_controls(delta: float) -> void:
 	_recent_load = maxf(_recent_load - delta * 0.7, throttle)
 	if throttle < 0.05 and rpm > 3800.0 and _recent_load > 0.5 and randf() < delta * 7.0:
 		_pop()
+
+	if absf(body_slip) > 0.22 and speed > 8.0:
+		drift_amount = minf(drift_amount + 4.0 * delta, 1.0)
+	elif absf(body_slip) < 0.12 or speed < 6.0:
+		drift_amount = maxf(drift_amount - 2.0 * delta, 0.0)
 
 	# Steering: less lock at speed + automatic countersteer while sliding.
 	var speed_factor := lerpf(1.0, 0.36, clampf(speed / 45.0, 0.0, 1.0))
@@ -404,6 +419,7 @@ func _integrate(h: float) -> void:
 	var lat_cap_f := sqrt(maxf(cap_f * cap_f - fx_f * fx_f, 0.0))
 	# Rear keeps most of its side grip under power, so a drift can be held on the throttle
 	var lat_cap_r := maxf(sqrt(maxf(cap_r * cap_r - fx_r * fx_r, 0.0)), cap_r * 0.66)
+	lat_cap_r *= 1.0 + (lerpf(DRIFT_GRIP_LIFT, DRIFT_GRIP_THROTTLE, throttle_effective) - 1.0) * drift_amount
 	if in_handbrake:
 		lat_cap_r = cap_r * HANDBRAKE_GRIP
 	var fy_f := clampf(_tire(alpha_f) * cap_f, -lat_cap_f, lat_cap_f)
@@ -421,18 +437,29 @@ func _integrate(h: float) -> void:
 	var yaw_torque := (rel_f.y * f_front.x - rel_f.x * f_front.y) + (rel_r.y * f_rear.x - rel_r.x * f_rear.y)
 	yaw_rate += yaw_torque / INERTIA * h
 	yaw_rate -= yaw_rate * 0.5 * h
+	# Arcade yaw control: rotation follows the steering input, within what the tyres can hold
+	if spd > 3.0:
+		var ymax := minf(YAW_MAX * minf(spd / 10.0, 1.0) * (1.0 - 0.4 * minf(spd / 45.0, 1.0)), GRIP_YAW / maxf(spd, 1.0) * (1.0 + DRIFT_YAW * drift_amount))
+		yaw_rate += (-in_steer * ymax - yaw_rate) * minf(YAW_K * h, 1.0)
 	# Spin-out guard: past MAX_SLIP the car is turned back towards its direction of travel
 	var v_long2 := vel2.dot(fwd)
 	if spd > 4.0 and v_long2 > 0.0:
 		var bs := atan2(vel2.dot(right), v_long2)
 		var excess := absf(bs) - MAX_SLIP
 		if excess > 0.0:
-			yaw_rate -= signf(bs) * excess * 40.0 * h
+			yaw_rate -= signf(bs) * excess * 120.0 * h
 			yaw_rate *= 1.0 - minf(excess * 3.0 * h, 0.5)
 		elif absf(bs) > 0.2 and throttle_effective > 0.3 and not in_handbrake:
 			# Drift helper: throttle holds/extends the slide angle
 			yaw_rate += signf(bs) * DRIFT_HELP * throttle_effective * h * clampf(spd / 15.0, 0.0, 1.0)
 	heading += yaw_rate * h
+	# Drift momentum: the velocity follows the nose a little, so slides keep their speed
+	if drift_amount > 0.0 and spd > 5.0:
+		var fwd2 := Vector2(-sin(heading), -cos(heading))
+		var dlt := vel2.angle_to(fwd2)
+		if absf(dlt) < 1.6:
+			var lim := VEL_ALIGN * drift_amount * h
+			vel2 = vel2.rotated(clampf(dlt, -lim, lim))
 
 	var k := 1.0 - exp(-8.0 * h)
 	_long_accel = lerpf(_long_accel, accel.dot(fwd), k)
