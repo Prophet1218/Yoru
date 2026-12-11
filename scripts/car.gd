@@ -110,7 +110,8 @@ func _ready() -> void:
 
 	_model = CarModel.new()
 	add_child(_model)
-	_model.build(Color(0.08, 0.3, 0.9))
+	if not _model.build_gltf(Color(0.08, 0.3, 0.9)):
+		_model.build(Color(0.08, 0.3, 0.9))
 	for i in 4:
 		_fz[i] = MASS * GRAVITY / 4.0
 

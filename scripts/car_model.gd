@@ -202,6 +202,120 @@ func build(paint: Color, lights_on: bool = true) -> void:
 		wheels.append(pivot)
 
 
+## Player car from models/gtr.glb ("Nissan GTR" by David Sirera, CC BY 4.0).
+## The model faces +Z with wheels at z 1.94 / -1.645; it is turned to face -Z
+## and scaled so its wheelbase matches the physics (front -1.3, rear 1.37).
+const GTR_PATH := "res://models/gtr.glb"
+const GTR_SCALE := 0.7448
+const GTR_DZ := 0.145
+const GTR_GROUND := 0.833
+const WHEEL_R := 0.31
+
+
+static func gltf_available() -> bool:
+	return ResourceLoader.exists(GTR_PATH)
+
+
+func build_gltf(paint: Color, lights_on: bool = true) -> bool:
+	var scene := load(GTR_PATH) as PackedScene
+	if scene == null:
+		return false
+	_lights_on = lights_on
+	var src := scene.instantiate()
+	body = Node3D.new()
+	body.name = "Body"
+	add_child(body)
+
+	var paint_mat := StandardMaterial3D.new()
+	paint_mat.albedo_color = paint
+	paint_mat.metallic = 0.5
+	paint_mat.roughness = 0.28
+	paint_mat.clearcoat_enabled = true
+	paint_mat.clearcoat = 1.0
+	paint_mat.clearcoat_roughness = 0.05
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.03, 0.045, 0.07)
+	glass.metallic = 0.4
+	glass.roughness = 0.04
+	var black := Fx.lit(Color(0.025, 0.025, 0.03), 0.7)
+	var grey := Fx.lit(Color(0.09, 0.09, 0.095), 0.5)
+	var tyre := Fx.lit(Color(0.02, 0.02, 0.02), 0.9)
+	var rim := StandardMaterial3D.new()
+	rim.albedo_color = Color(0.22, 0.23, 0.25)
+	rim.metallic = 0.9
+	rim.roughness = 0.3
+	head_material = Fx.emissive(Color(1.0, 0.96, 0.86), 4.0 if lights_on else 0.0)
+	_tail_idle = 1.6 if lights_on else 0.25
+	tail_material = Fx.emissive(Color(1.0, 0.06, 0.08), _tail_idle)
+	var amber := Fx.emissive(Color(1.0, 0.55, 0.1), 1.0 if lights_on else 0.15)
+	var mats := {
+		"chasis": paint_mat, "chasis_NONE": paint_mat, "glass": glass,
+		"black": black, "grey": grey, "tire": tyre, "rim": rim,
+		"light": head_material, "redlight": tail_material, "ambar": amber,
+	}
+
+	# Model space -> car space: rotate 180 deg about Y, scale, lift to ground.
+	var xf := Transform3D(Basis(Vector3.UP, PI).scaled(Vector3.ONE * GTR_SCALE),
+		Vector3(0.0, GTR_GROUND * GTR_SCALE, GTR_DZ))
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(src, meshes)
+	var wheel_nodes: Array = [null, null, null, null]
+	for mi in meshes:
+		var local := xf * mi.transform
+		var box := local * mi.get_aabb()
+		var c := box.get_center()
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i)
+			var key := m.resource_name if m else ""
+			if mats.has(key):
+				mi.set_surface_override_material(i, mats[key])
+		mi.get_parent().remove_child(mi)
+		var is_wheel := box.size.y < 1.0 and absf(c.x) > 0.5 and box.size.x < 0.5
+		if is_wheel:
+			# FL, FR, RL, RR to match WHEELS order (front is -Z, left is -X).
+			var idx := (0 if c.z < 0.0 else 2) + (0 if c.x < 0.0 else 1)
+			var pivot := Node3D.new()
+			pivot.position = Vector3(c.x, WHEEL_R, c.z)
+			add_child(pivot)
+			var r := box.size.y * 0.5
+			mi.transform = Transform3D(local.basis, local.origin - c + Vector3(0.0, r - WHEEL_R, 0.0))
+			pivot.add_child(mi)
+			wheel_nodes[idx] = pivot
+		else:
+			mi.transform = local
+			body.add_child(mi)
+	src.free()
+	for w in wheel_nodes:
+		if w == null:
+			return false
+		wheels.append(w)
+
+	flame = MeshInstance3D.new()
+	var fq := QuadMesh.new()
+	fq.size = Vector2(0.45, 0.45)
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fmat.albedo_texture = Fx.radial_texture()
+	fmat.albedo_color = Color(2.5, 1.2, 0.4)
+	fq.material = fmat
+	flame.mesh = fq
+	flame.position = Vector3(0.45, 0.3, 2.5)
+	flame.visible = false
+	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(flame)
+	return true
+
+
+func _collect_meshes(n: Node, out: Array[MeshInstance3D]) -> void:
+	for ch in n.get_children():
+		_collect_meshes(ch, out)
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+		out.append(n)
+
+
 func set_steer(angle: float) -> void:
 	wheels[0].rotation.y = angle
 	wheels[1].rotation.y = angle
