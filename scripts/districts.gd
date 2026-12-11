@@ -275,12 +275,12 @@ static func _touge(c) -> void:
 		last_sign = i
 	# Rocks along the road outside the rails
 	for r in 160:
-		var i := c._rng.randi_range(0, n - 1)
+		var i: int = c._rng.randi_range(0, n - 1)
 		var side := -1.0 if c._rng.randf() < 0.5 else 1.0
 		var p := edge(s, i, false, side, c._rng.randf_range(7.5, 16.0))
 		if c.near_road(p.x, p.z, 2.5):
 			continue
-		var sz := c._rng.randf_range(1.2, 4.0)
+		var sz: float = c._rng.randf_range(1.2, 4.0)
 		c.add_box("rock", p + Vector3(0, sz * 0.35, 0), Vector3(sz, sz * 0.8, sz * c._rng.randf_range(0.7, 1.4)), c._rng.randf() * TAU)
 	# Lookout spot with vending machines at the first hairpin
 	var lp := Vector2(683, 58)
@@ -491,7 +491,7 @@ static func _port(c) -> void:
 			var z_start := 448.0 + bz * 27.0
 			for col in 3:
 				for row in 6:
-					var h := c._rng.randi_range(1, 4)
+					var h: int = c._rng.randi_range(1, 4)
 					var cx := x_start + col * 12.6 + 6.1
 					var cz := z_start + row * 2.8
 					for lvl in h:
@@ -528,7 +528,7 @@ static func _port(c) -> void:
 	c.add_box("concrete", sc + Vector3(0, 6.05, 0), Vector3(186.0, 0.1, 22.0))
 	for k in 12:
 		for r in 7:
-			var h := c._rng.randi_range(1, 3)
+			var h: int = c._rng.randi_range(1, 3)
 			for lvl in h:
 				c.add_box("cont%d" % c._rng.randi_range(0, colors - 1), sc + Vector3(-80.0 + k * 13.0, 7.4 + lvl * 2.6, -8.4 + r * 2.8), Vector3(12.1, 2.55, 2.42))
 	var bridge := sc + Vector3(84.0, 0.0, 0.0)
