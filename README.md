@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.7.0
+# Yoru 夜 – 1.8.0
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -13,6 +13,15 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Újdonságok az 1.8.0-ban
+
+- **Hidak**: ahol két út keresztezi egymást, az egyik hídon megy át a másik fölött (legalább 7,5 m szabad magasság, pillérek). A térképszerkesztőben a kék H jelre kattintva választható, melyik út menjen felül.
+- **Városi kereszteződések**: a rövid utcák már nem tűnnek el, az utak pontosan csatlakoznak a kereszteződés-felülethez.
+- **Domborzat**: simább rézsűk, a talaj sehol nem szúr át az úton, a hegyoldalak nem tűnnek el a kamera előtt, és ha a hegy eltakarja az autót, átlátszóvá válik.
+- **Teljesítmény**: telefonon stabil 60 FPS-re zárva. Csak a közeli lámpák világítanak, rövidebb a napárnyék, a feliratok csak közelről látszanak, a távoli gyalogosok ritkábban frissülnek, és a hangeffektek előre elkészített mintákból szólnak. Az FPS-kijelzőre koppintva (vagy F3-ra) részletes mérés jelenik meg.
+- **Ütközések**: nincs pattogás, falnak nyomva nem gyorsul az autó (csak felpörög a motor), súrlódáskor szikra.
+- **Kenney modellek**: igazi autók a forgalomban és a parkolókban, Kenney fák, bokrok és sziklák a szigeten, üzletházak a falvakban, villanyoszlopok vezetékkel a parti utakon, útépítési szakaszok a hegyi utakon.
 
 ## Újdonságok az 1.7.0-ban
 
@@ -128,5 +137,6 @@ települ a korábbira).
 
 ## Források
 
+- Kenney asset csomagok (Car Kit, Nature Kit, City Kit Roads, City Kit Commercial) – [kenney.nl](https://kenney.nl), CC0
 - Autómodell: ["Nissan GTR"](https://sketchfab.com) – David Sirera, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - A sziget domborzatát és útjait a `tools/worldgen/gen.py` generálja (`world/` mappa). Módosítás után: `python3 tools/worldgen/gen.py elonezet.png`
