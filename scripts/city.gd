@@ -14,6 +14,7 @@ const FoliageShader := preload("res://shaders/foliage.gdshader")
 const LedShader := preload("res://shaders/led.gdshader")
 const FadeShader := preload("res://shaders/fade.gdshader")
 const RoadShader := preload("res://shaders/road.gdshader")
+const Terrain := preload("res://scripts/terrain.gd")
 
 const GRID := 6 # cells per side
 const SPACING := 60.0
@@ -24,6 +25,8 @@ const WALK := 3.2
 const NODE_R := 9.0
 ## Camera looks from this ground direction: faces whose normal points here are visible.
 const CAM := Vector2(0.42, 0.91)
+## Flat area around the city, the Wangan loop, plaza and port (ground y = 0).
+const ZONE := Rect2(-300.0, -170.0, 1120.0, 640.0)
 const EXITS := [Vector2i(6, 1), Vector2i(6, 5), Vector2i(1, 6), Vector2i(5, 6), Vector2i(3, 0), Vector2i(0, 3)]
 
 const NEON := [
@@ -90,6 +93,8 @@ var nodes: Array[Vector3] = []
 var edges: Array[Dictionary] = []
 var node_edges: Array = []
 var node_signal: Array[bool] = []
+## Distance from each node's centre to where its streets begin (junction size).
+var node_trim: Array[float] = []
 
 # Map data
 var map_roads: Array = [] # [PackedVector3Array, width]
@@ -117,6 +122,7 @@ var _wet := -1.0
 var _base_rough := {}
 var _base_albedo := {}
 var _road_grid := {}
+var terrain: Terrain = null
 var _city_grid := {}
 var _occupied := {}
 var _marquee_t := 0.0
@@ -418,7 +424,7 @@ func register_road(samples: PackedVector3Array, half_width: float) -> void:
 		var key := Vector2i(int(floor(p.x / 20.0)), int(floor(p.z / 20.0)))
 		if not _road_grid.has(key):
 			_road_grid[key] = []
-		_road_grid[key].append(Vector3(p.x, p.z, half_width))
+		_road_grid[key].append(Vector4(p.x, p.z, half_width, p.y))
 
 
 func near_road(x: float, z: float, margin: float) -> bool:
@@ -429,7 +435,7 @@ func near_road(x: float, z: float, margin: float) -> bool:
 			var key := Vector2i(ix, iz)
 			if not _road_grid.has(key):
 				continue
-			for s: Vector3 in _road_grid[key]:
+			for s: Vector4 in _road_grid[key]:
 				var r := s.z + margin
 				if (s.x - x) * (s.x - x) + (s.y - z) * (s.y - z) < r * r:
 					return true
@@ -448,11 +454,11 @@ func nearest_road(p: Vector3) -> Array:
 				var key := Vector2i(ix, iz)
 				if not _road_grid.has(key):
 					continue
-				for s: Vector3 in _road_grid[key]:
+				for s: Vector4 in _road_grid[key]:
 					var d := (s.x - p.x) * (s.x - p.x) + (s.y - p.z) * (s.y - p.z)
 					if d < bd:
 						bd = d
-						best = Vector3(s.x, 0, s.y)
+						best = Vector3(s.x, s.w, s.y)
 		if bd < INF:
 			break
 	var dir := Vector3.FORWARD
@@ -464,14 +470,14 @@ func nearest_road(p: Vector3) -> Array:
 			var key := Vector2i(ix, iz)
 			if not _road_grid.has(key):
 				continue
-			for s: Vector3 in _road_grid[key]:
-				var q := Vector3(s.x, 0, s.y)
+			for s: Vector4 in _road_grid[key]:
+				var q := Vector3(s.x, s.w, s.y)
 				var d := q.distance_squared_to(best)
 				if d > 0.5 and d < bd2:
 					bd2 = d
 					second = q
 	if second != best:
-		dir = (second - best).normalized()
+		dir = Vector3(second.x - best.x, 0.0, second.z - best.z).normalized()
 	return [best, dir]
 
 
@@ -496,6 +502,8 @@ func height_at(x: float, z: float) -> float:
 				h = maxf(h, fh * t)
 			_:
 				h = maxf(h, fh * 0.5 * (1.0 - cos(TAU * float(f["n"]) * t)))
+	if not ZONE.has_point(p):
+		return h + base_height_at(x, z)
 	if h > 0.0:
 		return h
 	var cx := int(floor(x / 20.0))
@@ -522,6 +530,46 @@ func height_at(x: float, z: float) -> float:
 	return 0.0
 
 
+## Smooth ground the car rides on outside the flat zone: island roads, else terrain.
+func base_height_at(x: float, z: float) -> float:
+	if terrain == null or ZONE.has_point(Vector2(x, z)):
+		return 0.0
+	var rh := road_height(x, z, 0.8)
+	if not is_nan(rh):
+		return rh
+	return terrain.height(x, z)
+
+
+## Height of the road surface at (x, z), NAN when not on a road.
+func road_height(x: float, z: float, margin: float) -> float:
+	var cx := int(floor(x / 20.0))
+	var cz := int(floor(z / 20.0))
+	var wsum := 0.0
+	var hsum := 0.0
+	for ix in range(cx - 1, cx + 2):
+		for iz in range(cz - 1, cz + 2):
+			var key := Vector2i(ix, iz)
+			if not _road_grid.has(key):
+				continue
+			for s: Vector4 in _road_grid[key]:
+				var d2 := (s.x - x) * (s.x - x) + (s.y - z) * (s.y - z)
+				var r := s.z + margin
+				if d2 < r * r:
+					var w := 1.0 / (d2 + 1.0)
+					wsum += w
+					hsum += w * s.w
+	if wsum <= 0.0:
+		return NAN
+	return hsum / wsum
+
+
+## Ground level for placing objects (terrain outside the zone).
+func ground_y(x: float, z: float) -> float:
+	if terrain == null or ZONE.has_point(Vector2(x, z)):
+		return 0.0
+	return terrain.height(x, z)
+
+
 # ===========================================================================
 # Flush batches into MultiMeshes
 
@@ -540,21 +588,36 @@ func _multimesh(mesh: Mesh, xforms: Array, mat: Material, shadows: bool) -> Mult
 	return mmi
 
 
+## Splits a batch into 256 m cells so the camera only draws nearby ones.
+func _cells(list: Array, nested: bool) -> Array:
+	var buckets := {}
+	for item in list:
+		var xf: Transform3D = item[0] if nested else item
+		var key := Vector2i(int(floor(xf.origin.x / 256.0)), int(floor(xf.origin.z / 256.0)))
+		if not buckets.has(key):
+			buckets[key] = []
+		buckets[key].append(item)
+	return buckets.values()
+
+
 func _flush() -> void:
 	var box := BoxMesh.new()
 	for key in _boxes:
-		_multimesh(box, _boxes[key], _mats[key], SHADOW_KEYS.has(key))
+		for part in _cells(_boxes[key], false):
+			_multimesh(box, part, _mats[key], SHADOW_KEYS.has(key))
 	var plane := PlaneMesh.new()
 	plane.size = Vector2.ONE
 	for key in _planes:
-		_multimesh(plane, _planes[key], _mats[key], false)
+		for part in _cells(_planes[key], false):
+			_multimesh(plane, part, _mats[key], false)
 	var sphere := SphereMesh.new()
 	sphere.radius = 0.5
 	sphere.height = 1.0
 	sphere.radial_segments = 10
 	sphere.rings = 5
 	for key in _spheres:
-		_multimesh(sphere, _spheres[key], _mats[key], SHADOW_KEYS.has(key))
+		for part in _cells(_spheres[key], false):
+			_multimesh(sphere, part, _mats[key], SHADOW_KEYS.has(key))
 	var canopy := SphereMesh.new()
 	canopy.radius = 0.5
 	canopy.height = 1.0
@@ -569,19 +632,19 @@ func _flush() -> void:
 	var fol := ShaderMaterial.new()
 	fol.shader = FoliageShader
 	for type in _trees:
-		var list: Array = _trees[type]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = cone if type == "pine" else canopy
-		mm.instance_count = list.size()
-		for i in list.size():
-			mm.set_instance_transform(i, list[i][0])
-			mm.set_instance_color(i, list[i][1])
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = fol
-		add_child(mmi)
+		for list in _cells(_trees[type], true):
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
+			mm.mesh = cone if type == "pine" else canopy
+			mm.instance_count = list.size()
+			for i in list.size():
+				mm.set_instance_transform(i, list[i][0])
+				mm.set_instance_color(i, list[i][1])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.material_override = fol
+			add_child(mmi)
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
 	for mode in _leds:
@@ -614,6 +677,15 @@ func _flush() -> void:
 # Ground and road graph
 
 func _ground() -> void:
+	var t := Terrain.new()
+	if t.load_world():
+		terrain = t
+		var tm := ShaderMaterial.new()
+		tm.shader = GroundShader
+		tm.set_shader_parameter("extent", EXTENT)
+		tm.set_shader_parameter("zone", Vector4(ZONE.position.x, ZONE.position.y, ZONE.end.x, ZONE.end.y))
+		terrain.build(self, tm)
+		return
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(1600, 1600)
@@ -715,64 +787,154 @@ func _road_graph() -> void:
 	spawn_heading = atan2(-t.x, -t.z)
 
 
+## Outward directions of a node's streets (plus the exit road for boundary exits).
+func _node_arms(ni: int) -> Array:
+	var arms := []
+	for ei in node_edges[ni]:
+		var e: Dictionary = edges[ei]
+		var es: PackedVector3Array = e["s"]
+		var from_a: bool = e["a"] == ni
+		var p0 := es[0] if from_a else es[es.size() - 1]
+		var p1 := es[mini(4, es.size() - 1)] if from_a else es[maxi(es.size() - 5, 0)]
+		arms.append([(p1 - p0).normalized(), HALF_ROAD, ei])
+	for k in EXITS.size():
+		if _node_index.get(EXITS[k], -1) == ni:
+			var ij: Vector2i = EXITS[k]
+			var dirv := Vector3.RIGHT
+			if ij.y == GRID:
+				dirv = Vector3.BACK
+			elif ij.y == 0:
+				dirv = Vector3.FORWARD
+			elif ij.x == 0:
+				dirv = Vector3.LEFT
+			arms.append([dirv, 7.0, -1])
+	arms.sort_custom(func(p, q): return atan2((p[0] as Vector3).z, (p[0] as Vector3).x) < atan2((q[0] as Vector3).z, (q[0] as Vector3).x))
+	return arms
+
+
+func _compute_trims() -> void:
+	node_trim.clear()
+	for ni in nodes.size():
+		var arms := _node_arms(ni)
+		var t := 8.0
+		for k in arms.size():
+			if arms.size() < 2:
+				break
+			var ua: Vector3 = arms[k][0]
+			var ub: Vector3 = arms[(k + 1) % arms.size()][0]
+			var ang := ua.angle_to(ub)
+			if ang > 0.05 and ang < PI - 0.3:
+				t = maxf(t, HALF_ROAD / tan(ang * 0.5) + 2.0)
+		var is_exit := false
+		for ij in EXITS:
+			if _node_index.get(ij, -1) == ni:
+				is_exit = true
+		node_trim.append(12.0 if is_exit else clampf(t, 8.0, 18.0))
+
+
+func _trim_index(s: PackedVector3Array, from_start: bool, dist: float) -> int:
+	var acc := 0.0
+	if from_start:
+		for i in range(1, s.size()):
+			acc += s[i].distance_to(s[i - 1])
+			if acc >= dist:
+				return i
+		return s.size() - 1
+	for i in range(s.size() - 2, -1, -1):
+		acc += s[i].distance_to(s[i + 1])
+		if acc >= dist:
+			return i
+	return 0
+
+
+func _left(t: Vector3) -> Vector3:
+	return Vector3(t.z, 0, -t.x)
+
+
+## 2D intersection of the lines a + ua*t and b + ub*s (XZ plane).
+func _intersect(a: Vector3, ua: Vector3, b: Vector3, ub: Vector3) -> Variant:
+	var den := ua.x * ub.z - ua.z * ub.x
+	if absf(den) < 0.15:
+		return null
+	var dx := b.x - a.x
+	var dz := b.z - a.z
+	var t := (dx * ub.z - dz * ub.x) / den
+	return a + ua * t
+
+
 func _build_roads() -> void:
+	_compute_trims()
+	# Register every street first so sidewalks and trees can avoid all of them
+	for e in edges:
+		register_road(e["s"], HALF_ROAD)
+	for i in nodes.size():
+		register_road(PackedVector3Array([nodes[i]]), node_trim[i])
 	for e in edges:
 		var s: PackedVector3Array = e["s"]
-		var na: Vector3 = nodes[e["a"]]
-		var nb: Vector3 = nodes[e["b"]]
-		Districts.ribbon(self, s, ROAD_W, 2, false, 0.017)
+		var ia: int = e["a"]
+		var ib: int = e["b"]
+		var na: Vector3 = nodes[ia]
+		var nb: Vector3 = nodes[ib]
+		var ta: float = node_trim[ia]
+		var tb: float = node_trim[ib]
+		var i0 := _trim_index(s, true, ta)
+		var i1 := _trim_index(s, false, tb)
+		if i1 - i0 >= 1:
+			Districts.ribbon(self, s.slice(i0, i1 + 1), ROAD_W, 2, false, 0.017)
 		for p in s:
 			_city_add(p, 0.0)
-		# Sidewalks on both sides, trimmed at the crossings
+		# Sidewalks on both sides, trimmed at the crossings and wherever they
+		# would run over another street.
 		for side: float in [-1.0, 1.0]:
 			var path := PackedVector3Array()
 			for i in s.size():
 				var p := s[i]
-				if p.distance_to(na) < NODE_R + 1.0 or p.distance_to(nb) < NODE_R + 1.0:
-					continue
-				var t := Districts.tangent(s, i, false)
-				path.append(p + Vector3(t.z, 0, -t.x) * side * (HALF_ROAD + WALK * 0.5))
+				var ok := p.distance_to(na) >= ta + 0.5 and p.distance_to(nb) >= tb + 0.5
+				var q := p + _left(Districts.tangent(s, i, false)) * side * (HALF_ROAD + WALK * 0.5)
+				if ok and near_road(q.x, q.z, 0.9):
+					ok = false
+				if ok:
+					path.append(q)
+				elif path.size() >= 2:
+					_strip(path, WALK, 0.12, _mats["walk"])
+					walk_paths.append(path)
+					path = PackedVector3Array()
+				else:
+					path = PackedVector3Array()
 			if path.size() >= 2:
 				_strip(path, WALK, 0.12, _mats["walk"])
 				walk_paths.append(path)
-		# Zebra crossings at signalised ends
+		# Zebra crossings and stop lines at signalised ends
 		for end in 2:
-			var node: int = e["a"] if end == 0 else e["b"]
+			var node: int = ia if end == 0 else ib
 			if not node_signal[node]:
 				continue
-			var np: Vector3 = nodes[node]
-			var idx := 0
-			var step := 1
-			if end == 1:
-				idx = s.size() - 1
-				step = -1
-			while idx >= 0 and idx < s.size() and s[idx].distance_to(np) < NODE_R + 1.6:
-				idx += step
-			if idx < 0 or idx >= s.size():
-				continue
+			var idx := _trim_index(s, end == 0, node_trim[node] + 1.6)
 			var t := Districts.tangent(s, idx, false)
-			var l := Vector3(t.z, 0, -t.x)
+			if end == 1:
+				t = -t # outward from the node
+			var l := _left(t)
 			var yaw := atan2(t.x, t.z)
 			var k := -HALF_ROAD + 1.0
 			while k <= HALF_ROAD - 1.0:
 				add_plane("mark", s[idx] + l * k + Vector3(0, 0.02, 0), Vector2(0.55, 2.4), yaw)
 				k += 1.15
-		# Street lights
+			# Stop line across the incoming (left-hand) lane
+			var sp := s[idx] + t * 2.6 - l * (HALF_ROAD * 0.5)
+			add_plane("mark", sp + Vector3(0, 0.02, 0), Vector2(HALF_ROAD - 0.4, 0.45), yaw + PI * 0.5)
+		# Street lights: in pairs on both kerbs, evenly spaced
 		var length: float = e["len"]
-		var next_at := NODE_R + 8.0
-		var acc := 0.0
-		var side := 1.0 if _rng.randf() < 0.5 else -1.0
-		for i in range(1, s.size()):
-			acc += s[i].distance_to(s[i - 1])
-			if acc < next_at:
-				continue
-			if length - acc < NODE_R + 6.0:
-				break
-			var t := Districts.tangent(s, i, false)
-			var l := Vector3(t.z, 0, -t.x) * side
-			_lamp(s[i] + l * (HALF_ROAD + WALK - 0.4), -l)
-			next_at = acc + 26.0
-			side = -side
+		var start := ta + 7.0
+		var usable := length - ta - tb - 14.0
+		if usable > 0.0:
+			var count := maxi(1, int(round(usable / 38.0)) + 1)
+			for k in count:
+				var at := start + (usable * (float(k) / float(count - 1)) if count > 1 else usable * 0.5)
+				var idx := clampi(_trim_index(s, true, at), 1, s.size() - 2)
+				var t := Districts.tangent(s, idx, false)
+				for side: float in [-1.0, 1.0]:
+					var l := _left(t) * side
+					_lamp(s[idx] + l * (HALF_ROAD + 0.55), -l)
 		# Speed bump on some streets
 		if _rng.randf() < 0.22 and s.size() > 16:
 			var mi := s.size() / 2
@@ -784,9 +946,74 @@ func _build_roads() -> void:
 				add_box("bump_k", s[mi] + l * (-4.8 + k * 2.4) + Vector3(0, 0.06, 0), Vector3(1.0, 0.1, 1.22), yaw)
 			add_feature(s[mi], t, HALF_ROAD, 1.4, 0.13, 0)
 	for i in nodes.size():
-		_disc(nodes[i], NODE_R, 0.0185)
+		_junction(i)
 		_city_add(nodes[i], 1.0)
-		register_road(PackedVector3Array([nodes[i]]), NODE_R)
+
+
+## Junction surface: a polygon joining the ends of its streets with rounded
+## kerb corners, plus curved corner sidewalks.
+func _junction(ni: int) -> void:
+	var c := nodes[ni]
+	var arms := _node_arms(ni)
+	var trim: float = node_trim[ni]
+	var poly := PackedVector3Array()
+	var n := arms.size()
+	for k in n:
+		var ua: Vector3 = arms[k][0]
+		var ha: float = arms[k][1]
+		var la := _left(ua)
+		var pa := c + ua * trim
+		poly.append(pa + la * ha)
+		poly.append(pa - la * ha)
+		if n < 2:
+			continue
+		var ub: Vector3 = arms[(k + 1) % n][0]
+		var hb: float = arms[(k + 1) % n][1]
+		var lb := _left(ub)
+		var pb := c + ub * trim
+		var d := wrapf(atan2(ub.z, ub.x) - atan2(ua.z, ua.x), 0.0, TAU)
+		if d > PI - 0.25:
+			continue
+		# Corner between arm a's (-la) kerb and arm b's (+lb) kerb
+		var ea := pa - la * ha
+		var eb := pb + lb * hb
+		var ci = _intersect(ea, ua, eb, ub)
+		if ci != null:
+			var cv: Vector3 = ci
+			for q in [0.25, 0.5, 0.75]:
+				var t: float = q
+				poly.append(ea.lerp(cv, t).lerp(cv.lerp(eb, t), t))
+		# Curved corner sidewalk
+		var wa := pa - la * (ha + WALK * 0.5)
+		var wb := pb + lb * (hb + WALK * 0.5)
+		var cw = _intersect(wa, ua, wb, ub)
+		if cw != null and arms[k][2] >= 0 and arms[(k + 1) % n][2] >= 0:
+			var cwv: Vector3 = cw
+			var path := PackedVector3Array()
+			for j in 9:
+				var t := j / 8.0
+				path.append(wa.lerp(cwv, t).lerp(cwv.lerp(wb, t), t))
+			_strip(path, WALK, 0.12, _mats["walk"])
+	if poly.size() < 3:
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in poly.size():
+		var a := poly[k]
+		var b := poly[(k + 1) % poly.size()]
+		for v in [c, a, b]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2(0.5, 0.0))
+			st.add_vertex((v as Vector3) + Vector3(0, 0.0185, 0))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := ShaderMaterial.new()
+	m.shader = RoadShader
+	m.set_shader_parameter("mode", 3)
+	m.set_shader_parameter("width", ROAD_W)
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 
 func _city_add(p: Vector3, kind: float) -> void:
@@ -973,6 +1200,15 @@ func _street_trees() -> void:
 				continue
 			acc = 0.0
 			var p := path[i]
+			if near_road(p.x, p.z, 1.1):
+				continue
+			var junction_near := false
+			for ni in nodes.size():
+				if Vector2(nodes[ni].x, nodes[ni].z).distance_to(Vector2(p.x, p.z)) < node_trim[ni] + 5.0:
+					junction_near = true
+					break
+			if junction_near:
+				continue
 			var lamp_near := false
 			for l in _lamps:
 				if Vector2(l.position.x, l.position.z).distance_to(Vector2(p.x, p.z)) < 4.0:

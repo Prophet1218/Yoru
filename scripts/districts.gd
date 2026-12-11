@@ -20,10 +20,10 @@ const LOOP_PTS := [
 	Vector2(-235, 180), Vector2(-228, 360), Vector2(-170, 418), Vector2(-80, 425),
 ]
 const TOUGE_PTS := [
-	Vector2(360, 60), Vector2(430, 60), Vector2(470, 40), Vector2(520, 0), Vector2(580, -20),
+	Vector2(372, 60), Vector2(430, 60), Vector2(470, 40), Vector2(520, 0), Vector2(580, -20),
 	Vector2(640, 10), Vector2(660, 60), Vector2(620, 95), Vector2(560, 90), Vector2(520, 120),
 	Vector2(540, 165), Vector2(610, 160), Vector2(680, 190), Vector2(690, 250), Vector2(640, 280),
-	Vector2(580, 250), Vector2(520, 250), Vector2(470, 280), Vector2(430, 300), Vector2(360, 300),
+	Vector2(580, 250), Vector2(520, 250), Vector2(470, 280), Vector2(430, 300), Vector2(372, 300),
 ]
 const GANTRY_TEXT := ["湾岸線 東京", "横浜 15km", "出口 1km", "首都高 C1", "大黒 PA", "羽田 空港", "峠 方面", "港 出口"]
 
@@ -35,6 +35,7 @@ static var _loop_s := PackedVector3Array()
 static func build_roads(c) -> void:
 	_loop_s = _loop(c)
 	_touge(c)
+	_island_roads(c)
 	_connectors(c, _loop_s)
 
 
@@ -44,6 +45,7 @@ static func build_rest(c) -> void:
 	_port(c)
 	_viaduct(c)
 	_scenery(c, _loop_s)
+	_island_scenery(c)
 
 
 # ===========================================================================
@@ -302,10 +304,10 @@ static func _touge(c) -> void:
 
 static func _connectors(c, loop: PackedVector3Array) -> void:
 	var defs := [
-		[Vector2(60, 360), Vector2(60, 426), true],
-		[Vector2(300, 360), Vector2(300, 426), true],
-		[Vector2(180, 0), Vector2(180, -99), true],
-		[Vector2(0, 180), Vector2(-40, 180), false],
+		[Vector2(60, 372), Vector2(60, 426), true],
+		[Vector2(300, 372), Vector2(300, 426), true],
+		[Vector2(180, -12), Vector2(180, -99), true],
+		[Vector2(-12, 180), Vector2(-40, 180), false],
 		[Vector2(-170, 180), Vector2(-233, 180), true],
 		[Vector2(0, 446), Vector2(0, 425), true],
 	]
@@ -322,6 +324,17 @@ static func _connectors(c, loop: PackedVector3Array) -> void:
 		ribbon(c, s, 14.0, 2, false, 0.017)
 		if d[2]:
 			gaps.append(gap_toward(loop, 12.0, a, b))
+	# Island roads leave the loop through openings in its barriers
+	if c.terrain != null:
+		for r in c.terrain.roads:
+			var rs: PackedVector3Array = r["s"]
+			var a0 := Vector2(rs[0].x, rs[0].z)
+			if not c.ZONE.has_point(a0):
+				continue
+			var far := rs[mini(15, rs.size() - 1)]
+			var g := gap_toward(loop, 12.0, Vector2(far.x, far.z), a0)
+			g[1] = float(r["width"]) * 0.5 + 2.5
+			gaps.append(g)
 	barriers(c, loop, 12.0, true, gaps, "barrier", 2)
 
 
@@ -492,12 +505,14 @@ static func _white_mat() -> StandardMaterial3D:
 static func _water(c) -> void:
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(2600, 1400)
+	pm.size = Vector2(9000, 8000)
+	pm.subdivide_width = 8
+	pm.subdivide_depth = 8
 	mi.mesh = pm
 	var m := ShaderMaterial.new()
 	m.shader = WaterShader
 	mi.material_override = m
-	mi.position = Vector3(250.0, 0.025, SEAWALL_Z + 700.0)
+	mi.position = Vector3(250.0, -0.6, -700.0) if c.terrain != null else Vector3(250.0, 0.025, SEAWALL_Z + 700.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	c.add_child(mi)
 
@@ -510,8 +525,8 @@ static func _port(c) -> void:
 	var px1 := p.position.x + p.size.x
 	var pz1 := p.position.y + p.size.y
 	# Sea walls (water side of everything) + pier edges
-	_sea_wall(c, Vector2(-1100, SEAWALL_Z), Vector2(px0, SEAWALL_Z))
-	_sea_wall(c, Vector2(px1, SEAWALL_Z), Vector2(1500, SEAWALL_Z))
+	_sea_wall(c, Vector2(c.ZONE.position.x, SEAWALL_Z), Vector2(px0, SEAWALL_Z))
+	_sea_wall(c, Vector2(px1, SEAWALL_Z), Vector2(c.ZONE.end.x, SEAWALL_Z))
 	_sea_wall(c, Vector2(px0, SEAWALL_Z), Vector2(px0, pz1))
 	_sea_wall(c, Vector2(px1, SEAWALL_Z), Vector2(px1, pz1))
 	_sea_wall(c, Vector2(px0, pz1), Vector2(px1, pz1))
@@ -635,7 +650,8 @@ static func _scenery(c, loop: PackedVector3Array) -> void:
 			continue
 		if PLAZA.grow(6.0).has_point(Vector2(x, z)):
 			continue
-		if c.near_road(x, z, 4.5):
+		var tsz: float = rng.randf_range(0.7, 1.4)
+		if c.near_road(x, z, 4.0 + tsz * 3.0):
 			continue
 		if absf(z - VIA_Z) < 6.0:
 			continue
@@ -645,7 +661,7 @@ static func _scenery(c, loop: PackedVector3Array) -> void:
 	for k in 2400:
 		var x := rng.randf_range(416.0, 735.0)
 		var z := rng.randf_range(-80.0, 405.0)
-		if c.near_road(x, z, 4.0) or absf(z - VIA_Z) < 6.0:
+		if c.near_road(x, z, 8.0) or absf(z - VIA_Z) < 6.0:
 			continue
 		c.tree(Vector3(x, 0.0, z), "pine" if rng.randf() < 0.65 else c.random_tree_type(false), rng.randf_range(0.9, 1.5))
 	# Hills in the mountain area
@@ -667,11 +683,363 @@ static func _scenery(c, loop: PackedVector3Array) -> void:
 				continue
 			if c.near_road(q.x, q.y, 6.0):
 				continue
+			var gy: float = c.ground_y(q.x, q.y)
+			if gy < -0.2:
+				continue
 			if rng.randf() < 0.3 and (p - centre).length() > 0.0 and out.y < 0.5:
 				var h := rng.randf_range(15.0, 60.0)
 				var w := rng.randf_range(12.0, 26.0)
-				c.add_box(c.building_key(), Vector3(q.x, h * 0.5, q.y), Vector3(w, h, w * rng.randf_range(0.7, 1.3)))
+				if c.near_road(q.x, q.y, w * 0.75 + 4.0):
+					continue
+				c.add_box(c.building_key(), Vector3(q.x, gy + h * 0.5 - 1.0, q.y), Vector3(w, h + 2.0, w * rng.randf_range(0.7, 1.3)))
+				c.collide(Vector3(q.x, gy + 1.0, q.y), Vector3(w, 2.0, w))
 				if h > 40.0:
-					c.add_box("aviation", Vector3(q.x, h + 0.3, q.y), Vector3(0.5, 0.5, 0.5))
+					c.add_box("aviation", Vector3(q.x, gy + h + 0.3, q.y), Vector3(0.5, 0.5, 0.5))
 			else:
-				c.tree(Vector3(q.x, 0.0, q.y), c.random_tree_type(false), rng.randf_range(0.8, 1.4), false)
+				var ts: float = rng.randf_range(0.8, 1.4)
+				if c.near_road(q.x, q.y, 4.0 + ts * 3.0):
+					continue
+				c.tree(Vector3(q.x, gy, q.y), c.random_tree_type(false), ts)
+
+
+# ===========================================================================
+# The island around the city (world/ data from tools/worldgen/gen.py)
+
+const PA_TEXT := ["海岸線", "夜山 方面", "西峠", "北港", "灯台 5km", "出口 2km", "火山 展望台", "湾岸 方面"]
+
+
+static func _min_dist(s: PackedVector3Array, p: Vector2) -> float:
+	var best := INF
+	for i in range(0, s.size(), 2):
+		best = minf(best, Vector2(s[i].x, s[i].z).distance_to(p))
+	return best
+
+
+static func _near_gap(p: Vector3, gaps: Array, extra: float = 0.0) -> bool:
+	for g in gaps:
+		if Vector2(p.x, p.z).distance_to(g[0] as Vector2) < float(g[1]) + extra:
+			return true
+	return false
+
+
+static func _island_roads(c) -> void:
+	if c.terrain == null:
+		return
+	var roads: Array = c.terrain.roads
+	# Junctions: road ends that meet another road
+	var joints := []
+	for ri in roads.size():
+		var s: PackedVector3Array = roads[ri]["s"]
+		for end: int in [0, s.size() - 1]:
+			var p := Vector2(s[end].x, s[end].z)
+			for oi in roads.size():
+				if oi == ri:
+					continue
+				var o: Dictionary = roads[oi]
+				if _min_dist(o["s"], p) < float(o["width"]) * 0.5 + 14.0:
+					joints.append([p, oi, ri])
+	var gantry := 0
+	for ri in roads.size():
+		var r: Dictionary = roads[ri]
+		var s: PackedVector3Array = r["s"]
+		var width: float = r["width"]
+		var hw := width * 0.5
+		var mode: int = r["mode"]
+		ribbon(c, s, width, mode, false, 0.012)
+		var gaps := []
+		for j in joints:
+			if j[1] == ri:
+				gaps.append([j[0], float(roads[j[2]]["width"]) * 0.5 + 4.0])
+			elif j[2] == ri:
+				gaps.append([j[0], float(roads[j[1]]["width"]) * 0.5 + 7.0])
+		for end: int in [0, s.size() - 1]:
+			var p := Vector2(s[end].x, s[end].z)
+			if c.ZONE.has_point(p):
+				gaps.append([p, 22.0])
+		if mode == 1:
+			barriers(c, s, hw, false, gaps, "barrier", 3)
+			gantry = _expressway_dressing(c, s, hw, gaps, gantry)
+		else:
+			barriers(c, s, hw, false, gaps, "rail", 3)
+			_mountain_dressing(c, s, hw, gaps)
+
+
+static func _expressway_dressing(c, s: PackedVector3Array, hw: float, gaps: Array, gantry: int) -> int:
+	var n := s.size()
+	var k := 0
+	for i in range(10, n - 10, 25):
+		if _near_gap(s[i], gaps, 4.0) or c.ZONE.has_point(Vector2(s[i].x, s[i].z)):
+			continue
+		var side := 1.0 if k % 2 == 0 else -1.0
+		var l := left_of(tangent(s, i, false)) * side
+		_tall_lamp(c, s[i] + l * (hw + 1.6), -l, "sodium", Color(1.0, 0.62, 0.28), 6.0, 22.0)
+		k += 1
+	for i in range(160, n - 60, 330):
+		if _near_gap(s[i], gaps, 20.0):
+			continue
+		var t := tangent(s, i, false)
+		var l := left_of(t)
+		var yaw_beam := atan2(l.x, l.z)
+		for side: float in [-1.0, 1.0]:
+			var p := s[i] + l * side * (hw + 1.4)
+			c.add_box("pole", p + Vector3(0, 3.8, 0), Vector3(0.5, 7.6, 0.5))
+			c.collide(p + Vector3(0, 1.0, 0), Vector3(0.7, 2.0, 0.7))
+		c.add_box("pole", s[i] + Vector3(0, 7.5, 0), Vector3(0.4, 0.5, hw * 2.0 + 3.5), yaw_beam)
+		var face_yaw := atan2(-t.x, -t.z)
+		for side: float in [-1.0, 1.0]:
+			var bp := s[i] + l * side * (hw * 0.5) + Vector3(0, 8.6, 0)
+			c.add_box("green_sign", bp, Vector3(hw * 0.85, 2.2, 0.2), face_yaw)
+			c.label(PA_TEXT[gantry % PA_TEXT.size()], bp - t * 0.15, face_yaw, Color(1, 1, 1), 0.016)
+			gantry += 1
+	return gantry
+
+
+static func _mountain_dressing(c, s: PackedVector3Array, hw: float, gaps: Array) -> void:
+	var n := s.size()
+	# Delineator posts
+	for i in range(4, n - 4, 8):
+		if _near_gap(s[i], gaps):
+			continue
+		for side: float in [-1.0, 1.0]:
+			var p := edge(s, i, false, side, hw + 1.1)
+			c.add_box("vend2", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
+			c.add_box("reflector", p + Vector3(0, 0.95, 0), Vector3(0.14, 0.12, 0.14))
+	# Sparse warm lamps
+	var k := 0
+	for i in range(30, n - 30, 40):
+		if _near_gap(s[i], gaps, 3.0):
+			continue
+		var side := 1.0 if k % 2 == 0 else -1.0
+		var l := left_of(tangent(s, i, false)) * side
+		_tall_lamp(c, s[i] + l * (hw + 2.1), -l, "lamp", Color(1.0, 0.72, 0.4), 5.0, 18.0)
+		k += 1
+	_chevrons(c, s, hw, gaps)
+
+
+## Chevron boards on the outside of sharp bends.
+static func _chevrons(c, s: PackedVector3Array, hw: float, gaps: Array) -> void:
+	var n := s.size()
+	var last_sign := -100
+	for i in range(6, n - 6):
+		if i - last_sign < 18:
+			continue
+		var t1 := tangent(s, i - 5, false)
+		var t2 := tangent(s, i + 5, false)
+		if t1.angle_to(t2) < 0.75:
+			continue
+		var curv := s[i + 5] + s[i - 5] - s[i] * 2.0
+		curv.y = 0.0
+		if curv.length() < 0.01:
+			continue
+		var outward := -curv.normalized()
+		var p := s[i] + outward * (hw + 2.7)
+		if _near_gap(p, gaps) or c.near_road(p.x, p.z, 0.5):
+			continue
+		var yaw := atan2(-outward.x, -outward.z)
+		c.add_box("chev_board", p + Vector3(0, 1.4, 0), Vector3(3.4, 1.0, 0.12), yaw)
+		c.add_box("pole", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
+		var turning_left := left_of(tangent(s, i, false)).dot(-outward) > 0.0
+		c.label("<<<" if turning_left else ">>>", p + Vector3(0, 1.4, 0) - outward * 0.08, yaw, Color(1.0, 0.85, 0.1), 0.014)
+		last_sign = i
+
+
+static func _island_scenery(c) -> void:
+	var t = c.terrain
+	if t == null:
+		return
+	var rng: RandomNumberGenerator = c._rng
+	var noise := FastNoiseLite.new()
+	noise.seed = 77
+	noise.frequency = 0.0045
+	var b: Rect2 = t.bounds()
+	var zone_big: Rect2 = c.ZONE.grow(30.0)
+	# Forests: denser in patches and on the hills, none on rock or beaches
+	for k in 30000:
+		var x := rng.randf_range(b.position.x, b.end.x)
+		var z := rng.randf_range(b.position.y, b.end.y)
+		if zone_big.has_point(Vector2(x, z)):
+			continue
+		var h: float = t.height(x, z)
+		if h < 3.2 or h > 175.0:
+			continue
+		var dens := noise.get_noise_2d(x, z) * 0.5 + 0.5
+		var want := clampf((dens - 0.38) * 2.4, 0.0, 1.0) * (1.0 if h > 20.0 else 0.4)
+		if rng.randf() > want:
+			continue
+		var nrm: Vector3 = t.normal(x, z)
+		if nrm.y < 0.82:
+			continue
+		var size := rng.randf_range(0.9, 1.5)
+		if c.near_road(x, z, 4.0 + size * 3.0):
+			continue
+		var type: String = "pine" if (h > 65.0 or rng.randf() < 0.45) else c.random_tree_type(false)
+		c.tree(Vector3(x, h - 0.25, z), type, size, c.near_road(x, z, 30.0))
+	# Rocks on the steep slopes
+	for k in 6000:
+		var x := rng.randf_range(b.position.x, b.end.x)
+		var z := rng.randf_range(b.position.y, b.end.y)
+		if zone_big.has_point(Vector2(x, z)):
+			continue
+		var h: float = t.height(x, z)
+		if h < 8.0:
+			continue
+		var nrm: Vector3 = t.normal(x, z)
+		if nrm.y > 0.86 and h < 150.0:
+			continue
+		if c.near_road(x, z, 5.0):
+			continue
+		var sz: float = rng.randf_range(1.5, 5.0)
+		c.add_box("rock", Vector3(x, h + sz * 0.15, z), Vector3(sz, sz * 0.7, sz * rng.randf_range(0.7, 1.4)), rng.randf() * TAU)
+	_villages(c, rng)
+	_landmarks(c, rng)
+
+
+## Small villages along the coastal and mountain roads (houses, a shop, lamps).
+static func _villages(c, rng: RandomNumberGenerator) -> void:
+	var t = c.terrain
+	for r in t.roads:
+		var s: PackedVector3Array = r["s"]
+		var hw: float = float(r["width"]) * 0.5
+		var i := 80
+		while i < s.size() - 80:
+			var p := s[i]
+			var ok: bool = p.y > 3.0 and p.y < 45.0 and not c.ZONE.grow(80.0).has_point(Vector2(p.x, p.z))
+			if ok and rng.randf() < 0.6:
+				_village(c, s, i, hw, rng)
+				i += 300
+			else:
+				i += 90
+
+
+static func _village(c, s: PackedVector3Array, centre: int, hw: float, rng: RandomNumberGenerator) -> void:
+	var t = c.terrain
+	var shop_done := false
+	var j := centre - 45
+	while j < centre + 45:
+		var tg := tangent(s, j, false)
+		for side: float in [-1.0, 1.0]:
+			if rng.randf() < 0.3:
+				continue
+			var w := rng.randf_range(8.0, 12.0)
+			var d := rng.randf_range(8.0, 11.0)
+			var l := left_of(tg) * side
+			var pos := s[j] + l * (hw + 4.0 + d * 0.5)
+			var basis := Basis(Vector3.UP, atan2(-l.x, -l.z))
+			var o := Transform3D(basis, Vector3(pos.x, 0.0, pos.z))
+			# Keep to gentle ground; sit the house on its lowest corner
+			var lo := INF
+			var hi := -INF
+			for q in [Vector3(-w, 0, -d), Vector3(w, 0, -d), Vector3(-w, 0, d), Vector3(w, 0, d)]:
+				var wp: Vector3 = o * ((q as Vector3) * 0.5)
+				var gh: float = t.height(wp.x, wp.z)
+				lo = minf(lo, gh)
+				hi = maxf(hi, gh)
+			if hi - lo > 2.5 or lo < 2.0:
+				continue
+			if not c._footprint_free(o, w, d, 1.5):
+				continue
+			o.origin.y = hi
+			if not shop_done and rng.randf() < 0.35:
+				c._konbini(o, w + 3.0, d)
+				shop_done = true
+			elif rng.randf() < 0.12:
+				c._izakaya(o, w, d)
+			else:
+				c._house(o, w, d)
+			var ph := hi - lo + 0.6
+			c.add_box_xf("concrete", Transform3D(basis * Basis.from_scale(Vector3(w + 0.6, ph, d + 0.6)), Vector3(pos.x, hi + 0.05 - ph * 0.5, pos.z)))
+			c._occupy(o, w, d)
+		j += 7
+	# A few street lamps through the village
+	for k in range(centre - 40, centre + 41, 20):
+		var l := left_of(tangent(s, k, false)) * (1.0 if k % 40 == 0 else -1.0)
+		var base := s[k] + l * (hw + 1.4)
+		if c.near_road(base.x, base.z, 0.3):
+			continue
+		c._lamp(base, -l)
+
+
+static func _landmarks(c, rng: RandomNumberGenerator) -> void:
+	var t = c.terrain
+	for r in t.roads:
+		var s: PackedVector3Array = r["s"]
+		var hw: float = float(r["width"]) * 0.5
+		if r["name"] == "touge_yoru":
+			# Summit lookout: parking, vending machines, torii and a sign
+			var top := 0
+			for i in s.size():
+				if s[i].y > s[top].y:
+					top = i
+			var tg := tangent(s, top, false)
+			var l := left_of(tg)
+			var side := 1.0
+			if t.height(s[top].x + l.x * 20.0, s[top].z + l.z * 20.0) < t.height(s[top].x - l.x * 20.0, s[top].z - l.z * 20.0):
+				side = -1.0
+			var lot := s[top] + l * side * (hw + 9.0)
+			var yaw := atan2(tg.x, tg.z)
+			c.add_box("lot", lot + Vector3(0, -0.2, 0), Vector3(14.0, 0.6, 22.0), yaw)
+			for k in 4:
+				c.add_plane("mark", lot + tg * (-7.5 + k * 5.0) + Vector3(0, 0.12, 0), Vector2(0.15, 5.0), yaw + PI * 0.5)
+			c._vending(lot + l * side * 6.0 + tg * 2.0, atan2(-l.x * side, -l.z * side))
+			c._vending(lot + l * side * 6.0 + tg * 3.2, atan2(-l.x * side, -l.z * side))
+			var tp := lot + l * side * 5.0 - tg * 7.0
+			for px: float in [-1.6, 1.6]:
+				c.add_box("torii", tp + tg * px + Vector3(0, 2.0, 0), Vector3(0.35, 4.0, 0.35))
+			c.add_box("torii", tp + Vector3(0, 4.1, 0), Vector3(0.4, 0.3, 4.6), yaw)
+			c.add_box("torii", tp + Vector3(0, 3.5, 0), Vector3(0.25, 0.22, 3.8), yaw)
+			c.label("夜山 山頂 展望台", lot + Vector3(0, 3.5, 0), atan2(-l.x * side, -l.z * side) + PI, Color(1.0, 0.8, 0.4), 0.014)
+			c.spot(lot + Vector3(0, 7.0, 0), Color(1.0, 0.75, 0.45), 5.0, 18.0, 70.0)
+		elif r["name"] == "touge_nishi":
+			# Wind turbines on the ridge next to the west pass
+			var placed := 0
+			var i := 60
+			while i < s.size() - 60 and placed < 8:
+				var tg := tangent(s, i, false)
+				var l := left_of(tg) * (1.0 if placed % 2 == 0 else -1.0)
+				var p := s[i] + l * rng.randf_range(45.0, 80.0)
+				var h: float = t.height(p.x, p.z)
+				if h > 60.0 and not c.near_road(p.x, p.z, 12.0):
+					_turbine(c, Vector3(p.x, h, p.z), rng.randf() * TAU)
+					placed += 1
+					i += 90
+				else:
+					i += 20
+	# Lighthouse on the northern cape
+	var best := Vector3.ZERO
+	var x := -400.0
+	while x <= 900.0:
+		var z := -1900.0
+		while z > -2600.0:
+			var h: float = t.height(x, z)
+			if h < 2.5:
+				break
+			if z < best.z and h > 4.0:
+				best = Vector3(x, h, z)
+			z -= 10.0
+		x += 25.0
+	if best != Vector3.ZERO:
+		var lp := best + Vector3(0, 0, 12.0)
+		lp.y = t.height(lp.x, lp.z)
+		for k in 5:
+			var r := 2.4 - k * 0.3
+			c.add_box("plaster", lp + Vector3(0, 2.0 + k * 4.0, 0), Vector3(r * 2.0, 4.0, r * 2.0), k * 0.4)
+		c.add_box("hull_red", lp + Vector3(0, 21.0, 0), Vector3(2.6, 2.0, 2.6))
+		c.add_box("lamp_cool", lp + Vector3(0, 22.6, 0), Vector3(1.6, 1.2, 1.6))
+		c.add_box("hull_red", lp + Vector3(0, 23.6, 0), Vector3(2.2, 0.8, 2.2))
+		c.omni(lp + Vector3(0, 22.6, 0), Color(1.0, 0.95, 0.8), 6.0, 40.0)
+		c.collide(lp + Vector3(0, 2.0, 0), Vector3(4.8, 4.0, 4.8))
+		c.label("灯台", lp + Vector3(0, 6.0, 2.5), 0.0, Color(1, 1, 1), 0.02)
+
+
+static func _turbine(c, base: Vector3, yaw: float) -> void:
+	c.add_box("plaster", base + Vector3(0, 14.0, 0), Vector3(1.4, 28.0, 1.4))
+	c.add_box("plaster", base + Vector3(0, 28.5, 0), Vector3(1.6, 1.6, 4.0), yaw)
+	var fwd := Basis(Vector3.UP, yaw) * Vector3.FORWARD
+	var hub := base + Vector3(0, 28.5, 0) + fwd * 2.2
+	for k in 3:
+		var a := TAU * k / 3.0 + 0.3
+		var dir := Vector3(cos(a) * cos(yaw), sin(a), -cos(a) * sin(yaw))
+		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, a - PI * 0.5) * Basis.from_scale(Vector3(0.6, 13.0, 0.25))
+		c.add_box_xf("plaster", Transform3D(basis, hub + dir * 6.5))
+	c.add_box("aviation", base + Vector3(0, 29.6, 0), Vector3(0.5, 0.5, 0.5))
+	c.collide(base + Vector3(0, 1.0, 0), Vector3(1.6, 2.0, 1.6))

@@ -81,6 +81,7 @@ func _ready() -> void:
 	world.add_child(car)
 	car.skids = skids
 	car.height_func = city.height_at
+	car.base_func = city.base_height_at
 	car.reset_to(city.spawn_position, city.spawn_heading)
 	car.crashed.connect(_on_crash)
 

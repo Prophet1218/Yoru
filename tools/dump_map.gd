@@ -5,7 +5,9 @@ func _initialize() -> void:
 	var City = load("res://scripts/city.gd")
 	var c = City.new()
 	root.add_child(c)
+	var t0 := Time.get_ticks_msec()
 	c.build()
+	print("BUILD_MS %d nodes %d" % [Time.get_ticks_msec() - t0, c.get_child_count()])
 	print("MAPDUMP_BEGIN")
 	print("extent %f %f %f" % [City.EXTENT, City.SPACING, City.ROAD_W])
 	for key in c._boxes:
@@ -26,7 +28,7 @@ func _initialize() -> void:
 			var col: Color = e[1]
 			print("tree %s %.1f %.1f %.1f %s" % [type, xf.origin.x, xf.origin.z, xf.basis.get_scale().x, col.to_html(false)])
 	for key in c._road_grid:
-		for s: Vector3 in c._road_grid[key]:
+		for s: Vector4 in c._road_grid[key]:
 			print("road %.1f %.1f %.1f" % [s.x, s.y, s.z])
 	for mode in c._leds:
 		for e in c._leds[mode]:

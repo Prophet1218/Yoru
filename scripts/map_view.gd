@@ -3,8 +3,9 @@ extends Control
 
 const MapDrawer := preload("res://scripts/map_drawer.gd")
 
-const BOUNDS := Rect2(-320.0, -180.0, 1160.0, 800.0)
-const PX := 1.5
+const BOUNDS := Rect2(-320.0, -180.0, 1160.0, 800.0) # fallback without the island
+var PX := 1.5
+var bounds := BOUNDS
 const MINI := 210.0
 const MINI_RANGE := 170.0 # metres shown across the minimap
 
@@ -21,8 +22,11 @@ func _ready() -> void:
 
 
 func setup(city) -> void:
+	if city.terrain != null:
+		bounds = city.terrain.bounds()
+		PX = 0.6
 	_vp = SubViewport.new()
-	_vp.size = Vector2i(int(BOUNDS.size.x * PX), int(BOUNDS.size.y * PX))
+	_vp.size = Vector2i(int(bounds.size.x * PX), int(bounds.size.y * PX))
 	_vp.disable_3d = true
 	_vp.transparent_bg = false
 	_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -30,8 +34,9 @@ func setup(city) -> void:
 	var d := MapDrawer.new()
 	d.roads = city.map_roads
 	d.rects = city.map_rects
-	d.bounds = BOUNDS
+	d.bounds = bounds
 	d.px = PX
+	d.terrain = city.terrain
 	_vp.add_child(d)
 	_tex = _vp.get_texture()
 
@@ -54,7 +59,7 @@ func update_player(p: Vector3, heading: float) -> void:
 
 
 func _to_tex(p: Vector3) -> Vector2:
-	return (Vector2(p.x, p.z) - BOUNDS.position) * PX
+	return (Vector2(p.x, p.z) - bounds.position) * PX
 
 
 func _arrow(at: Vector2, scale: float, col: Color) -> void:
@@ -78,6 +83,7 @@ func _draw() -> void:
 		_arrow(dest.position + _to_tex(_player) * k, 1.6, Color(0.3, 0.75, 1.0))
 		var font := ThemeDB.fallback_font
 		draw_string(font, dest.position + Vector2(0, -12), "TÉRKÉP  (M / koppints a bezáráshoz)", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.85))
+		draw_string(font, dest.position + Vector2(0, dest.size.y + 22), "Autó: \"Nissan GTR\" – David Sirera (CC BY 4.0)", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 1, 1, 0.55))
 		return
 	# Minimap (north up)
 	var rect := Rect2(Vector2(size.x - MINI - 28.0, 92.0), Vector2(MINI, MINI))

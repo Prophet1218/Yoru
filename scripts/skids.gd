@@ -25,7 +25,7 @@ func _ready() -> void:
 	m.albedo_color = Color(0.0, 0.0, 0.0, 0.55)
 	material_override = m
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	custom_aabb = AABB(Vector3(-1000, -10, -1000), Vector3(2000, 20, 2000))
+	custom_aabb = AABB(Vector3(-3000, -50, -3500), Vector3(6000, 450, 5500))
 
 
 func mark(wheel: int, pos: Vector3, active: bool) -> void:
@@ -43,7 +43,7 @@ func mark(wheel: int, pos: Vector3, active: bool) -> void:
 		return
 	var mid := (pos + _last[wheel]) * 0.5
 	var yaw := atan2(d.x, d.z)
-	var xf := Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, 1.0, length + 0.05)), Vector3(mid.x, 0.025, mid.z))
+	var xf := Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(1.0, 1.0, length + 0.05)), Vector3(mid.x, mid.y + 0.035, mid.z))
 	multimesh.set_instance_transform(_next, xf)
 	_next = (_next + 1) % MAX_MARKS
 	_count = mini(_count + 1, MAX_MARKS)

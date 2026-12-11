@@ -46,6 +46,10 @@ const WHEELS := [Vector2(-0.8, -1.3), Vector2(0.8, -1.3), Vector2(-0.8, 1.37), V
 var skids: Node = null
 ## Callable(x, z) -> ground height (sidewalks, bumps, ramps)
 var height_func: Callable
+## Callable(x, z) -> smooth road/terrain height (hills); the car body rides on it
+## kinematically, bumps and ramps on top are simulated by the suspension.
+var base_func: Callable
+var base_y := 0.0
 var airborne := false
 var grip_scale := 1.0 # lowered on wet roads
 var lights_on := true
@@ -145,7 +149,8 @@ func _ready() -> void:
 
 func reset_to(pos: Vector3, new_heading: float) -> void:
 	heading = new_heading
-	global_position = Vector3(pos.x, 0.0, pos.z)
+	base_y = base_func.call(pos.x, pos.z) if base_func.is_valid() else 0.0
+	global_position = Vector3(pos.x, base_y, pos.z)
 	rotation = Vector3(0.0, heading, 0.0)
 	vel2 = Vector2.ZERO
 	yaw_rate = 0.0
@@ -186,7 +191,7 @@ func _physics_process(delta: float) -> void:
 	velocity = Vector3(vel2.x, 0.0, vel2.y)
 	move_and_slide()
 	vel2 = Vector2(velocity.x, velocity.z)
-	position.y = 0.0
+	position.y = base_y
 	rotation = Vector3(0.0, heading, 0.0)
 	if get_slide_collision_count() > 0:
 		var impact := (before - vel2).length()
@@ -263,14 +268,25 @@ func _sample_ground(delta: float) -> void:
 	var fwd := Vector3(-sin(heading), 0.0, -cos(heading))
 	var right := Vector3(cos(heading), 0.0, -sin(heading))
 	var rate := (1.5 + speed * 1.2) * delta
+	var new_base := base_y
+	if base_func.is_valid():
+		var bf: float = base_func.call(global_position.x + fwd.x * 1.3, global_position.z + fwd.z * 1.3)
+		var br: float = base_func.call(global_position.x - fwd.x * 1.37, global_position.z - fwd.z * 1.37)
+		new_base = (bf + br) * 0.5
+		# Gravity along the slope: climbing slows the car, descending speeds it up.
+		var grade := clampf((bf - br) / 2.67, -0.4, 0.4)
+		vel2 += Vector2(fwd.x, fwd.z) * (-GRAVITY * grade * delta)
+	var shift := new_base - base_y
+	base_y = new_base
 	for i in 4:
 		var w: Vector2 = WHEELS[i]
 		var p := global_position + right * w.x - fwd * w.y
 		var g := 0.0
 		if height_func.is_valid():
 			g = height_func.call(p.x, p.z)
+		g -= base_y
 		_ground[i] = g
-		_ground_s[i] = move_toward(_ground_s[i], g, rate)
+		_ground_s[i] = move_toward(_ground_s[i] - shift, g, rate)
 
 
 ## Spring-damper per wheel; body heave, pitch and roll. Spring forces are the

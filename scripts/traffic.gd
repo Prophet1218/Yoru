@@ -82,27 +82,34 @@ func _build_signals() -> void:
 	var body := StaticBody3D.new()
 	add_child(body)
 	var hr: float = _city.HALF_ROAD
-	var nr: float = _city.NODE_R
+	var arms := []
 	for ni in _city.nodes.size():
 		if not _city.node_signal[ni]:
 			continue
 		var g: int = ni % 4
+		var trim: float = _city.node_trim[ni]
 		for ei in _city.node_edges[ni]:
 			var e: Dictionary = _city.edges[ei]
 			var s: PackedVector3Array = e["s"]
 			var from_a: bool = e["a"] == ni
-			var p0 := s[0] if from_a else s[s.size() - 1]
-			var p1 := s[mini(6, s.size() - 1)] if from_a else s[maxi(s.size() - 7, 0)]
-			var out := (p1 - p0).normalized()
+			var idx: int = _city._trim_index(s, from_a, trim + 1.0)
+			var nxt := clampi(idx + (2 if from_a else -2), 0, s.size() - 1)
+			var out := (s[nxt] - s[idx]).normalized() # away from the junction
+			out.y = 0.0
 			var axis := _axis_of(out)
 			var l := Vector3(out.z, 0, -out.x)
-			# pole on the left curb of the incoming lane (cars drive on the left)
-			var base := p0 + out * (nr + 1.0) - l * (hr + 1.0)
-			poles.append(Transform3D(Basis.from_scale(Vector3(0.18, 5.0, 0.18)), base + Vector3(0, 2.6, 0)))
-			heads.append(Transform3D(Basis(Vector3.UP, atan2(l.x, l.z)) * Basis.from_scale(Vector3(0.4, 0.35, 1.3)), base + Vector3(0, 5.2, 0)))
+			# Approaching cars drive on the left (the -l side): pole on that kerb,
+			# arm reaching over their lane, lamps facing them.
+			var base := s[idx] - l * (hr + 0.7)
+			var yaw := atan2(l.x, l.z)
+			poles.append(Transform3D(Basis.from_scale(Vector3(0.2, 5.6, 0.2)), base + Vector3(0, 2.8, 0)))
+			arms.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(0.12, 0.12, 4.4)), base + l * 2.2 + Vector3(0, 5.45, 0)))
+			var head := base + l * 3.9 + Vector3(0, 5.2, 0)
+			heads.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(0.36, 0.38, 1.4)), head))
 			for c in 3:
-				var lp := base + l * ((c - 1) * 0.42) + Vector3(0, 5.42, 0)
-				xf["%d_%d_%d" % [g, axis, c]].append(Transform3D(Basis.from_scale(Vector3(0.3, 0.12, 0.3)), lp))
+				# green on the driver's left, red on the right (Japanese layout)
+				var lp := head + l * ((c - 1) * 0.43) + out * 0.12 + Vector3(0, 0.2, 0)
+				xf["%d_%d_%d" % [g, axis, c]].append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(0.36, 0.1, 0.34)), lp))
 			var cs := CollisionShape3D.new()
 			var bs := BoxShape3D.new()
 			bs.size = Vector3(0.3, 2.0, 0.3)
@@ -111,6 +118,7 @@ func _build_signals() -> void:
 			body.add_child(cs)
 	var box := BoxMesh.new()
 	_mm(box, poles, Fx.lit(Color(0.15, 0.15, 0.17), 0.5))
+	_mm(box, arms, Fx.lit(Color(0.15, 0.15, 0.17), 0.5))
 	_mm(box, heads, Fx.lit(Color(0.03, 0.03, 0.035), 0.6))
 	for key in xf:
 		if (xf[key] as Array).size() > 0:
@@ -236,7 +244,14 @@ func _spawn_city_car() -> void:
 	car["e"] = ei
 	car["fw"] = _rng.randf() < 0.5
 	car["mode"] = "straight"
-	car["s"] = _rng.randf_range(_city.NODE_R + 2.0, length - _city.NODE_R - 4.0)
+	var e0: Dictionary = _city.edges[ei]
+	var tmax: float = maxf(float(_city.node_trim[e0["a"]]), float(_city.node_trim[e0["b"]]))
+	var lo: float = tmax + 2.0
+	var hi: float = length - tmax - 6.0
+	if hi <= lo:
+		car["body"].queue_free()
+		return
+	car["s"] = _rng.randf_range(lo, hi)
 	_update_pos(car)
 	var p: Vector3 = car["pos"]
 	for o in _cars:
@@ -268,7 +283,7 @@ func _start_turn(car: Dictionary) -> void:
 	var ne: int = options[_rng.randi() % options.size()]
 	var e2: Dictionary = _city.edges[ne]
 	var fw2: bool = e2["a"] == node
-	var start := float(_city.NODE_R) + 2.0
+	var start := float(_city.node_trim[node]) + 2.0
 	var r := _edge_at(e2, start, fw2)
 	var t2: Vector3 = r[1]
 	var exit := (r[0] as Vector3) + _left(t2) * LANE
@@ -329,7 +344,7 @@ func _update_city_car(car: Dictionary, delta: float) -> void:
 	var target := 12.0
 	if car["mode"] == "straight":
 		var e: Dictionary = _city.edges[car["e"]]
-		var stop: float = float(e["len"]) - float(_city.NODE_R) - 3.0
+		var stop: float = float(e["len"]) - float(_city.node_trim[_end_node(car)]) - 4.8
 		var remaining: float = stop - float(car["s"])
 		var ph := light_for(_end_node(car), car["fwd"])
 		if ph == 2 or (ph == 1 and remaining > 6.0):
@@ -346,7 +361,7 @@ func _update_city_car(car: Dictionary, delta: float) -> void:
 	if car["mode"] == "straight":
 		car["s"] = float(car["s"]) + v * delta
 		var e: Dictionary = _city.edges[car["e"]]
-		if float(car["s"]) >= float(e["len"]) - float(_city.NODE_R) - 3.0:
+		if float(car["s"]) >= float(e["len"]) - float(_city.node_trim[_end_node(car)]) - 4.8:
 			_start_turn(car)
 		else:
 			_update_pos(car)
@@ -356,9 +371,10 @@ func _update_city_car(car: Dictionary, delta: float) -> void:
 		car["pos"] = _bez(car["p0"], car["p1"], car["p2"], t)
 		car["fwd"] = _bez_t(car["p0"], car["p1"], car["p2"], t)
 		if t >= 1.0:
+			var jn := _end_node(car)
 			car["e"] = car["next_e"]
 			car["fw"] = car["next_fw"]
-			car["s"] = float(_city.NODE_R) + 2.0
+			car["s"] = float(_city.node_trim[jn]) + 2.0
 			car["mode"] = "straight"
 			_update_pos(car)
 	car["braking"] = braking or v < 0.2
