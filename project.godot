@@ -7,10 +7,10 @@ config_version=5
 
 config/name="Yoru"
 config/description="Neonfényes éjszakai JDM drift játék"
-config/version="1.9.0"
+config/version="1.10.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.5", "Forward Plus")
-config/icon="res://icon.svg"
+config/icon="res://icons/icon_512.png"
 
 [display]
 

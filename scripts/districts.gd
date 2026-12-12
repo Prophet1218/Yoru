@@ -201,15 +201,26 @@ static func _loop(c) -> PackedVector3Array:
 	c.loop_samples = s
 	c.loop_width = 24.0
 	var n := s.size()
-	# Lamps every 40 m, alternating sides
-	var k := 0
-	for i in range(0, n, 20):
-		var side := 1.0 if k % 2 == 0 else -1.0
+	# Lamps in pairs on both sides, every 60 m (none where other roads join)
+	var joins: Array[Vector2] = [Vector2(60, 426), Vector2(300, 426), Vector2(180, -99), Vector2(-233, 180), Vector2(0, 425)]
+	if c.terrain != null:
+		for r in c.terrain.roads:
+			var rs: PackedVector3Array = r["s"]
+			for q in [rs[0], rs[rs.size() - 1]]:
+				if c.ZONE.has_point(Vector2(q.x, q.z)):
+					joins.append(Vector2(q.x, q.z))
+	for i in range(0, n, 30):
 		var t := tangent(s, i, true)
-		var l := left_of(t) * side
-		var base := s[i] + l * 13.6
-		_tall_lamp(c, base, -l, "sodium", Color(1.0, 0.62, 0.28), 6.0, 22.0)
-		k += 1
+		for side: float in [-1.0, 1.0]:
+			var l := left_of(t) * side
+			var base := s[i] + l * 13.6
+			var blocked := false
+			for jp in joins:
+				if jp.distance_to(Vector2(base.x, base.z)) < 30.0:
+					blocked = true
+			if blocked:
+				continue
+			_tall_lamp(c, base, -l, "sodium", Color(1.0, 0.62, 0.28), 6.0, 22.0)
 	# Overhead sign gantries
 	var g := 0
 	for i in range(60, n, 230):
@@ -255,13 +266,6 @@ static func _touge(c) -> void:
 			var p := edge(s, i, false, side, 5.6)
 			c.add_box("vend2", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
 			c.add_box("reflector", p + Vector3(0, 0.95, 0), Vector3(0.14, 0.12, 0.14))
-	# Sparse warm lamps
-	var k := 0
-	for i in range(30, n - 30, 35):
-		var side := 1.0 if k % 2 == 0 else -1.0
-		var l := left_of(tangent(s, i, false)) * side
-		_tall_lamp(c, s[i] + l * 6.6, -l, "lamp", Color(1.0, 0.72, 0.4), 5.0, 18.0)
-		k += 1
 	# Chevron boards at the sharp bends
 	var last_sign := -100
 	for i in range(6, n - 6):
@@ -282,6 +286,9 @@ static func _touge(c) -> void:
 		c.add_box("pole", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
 		var turning_left := left_of(tangent(s, i, false)).dot(-outward) > 0.0
 		c.label("<<<" if turning_left else ">>>", p + Vector3(0, 1.4, 0) - outward * 0.08, yaw, Color(1.0, 0.85, 0.1), 0.014)
+		var lb := s[i] + outward * 9.0
+		if not c.near_road(lb.x, lb.z, 0.3):
+			_tall_lamp(c, lb, -outward, "lamp", Color(1.0, 0.72, 0.4), 5.0, 18.0)
 		last_sign = i
 	# Rocks along the road outside the rails
 	for r in 160:
@@ -722,8 +729,9 @@ static func _min_dist(s: PackedVector3Array, p: Vector2) -> float:
 
 
 ## Index of the first sample (from that end) outside the joined road's surface.
-static func _trim_end(s: PackedVector3Array, from_start: bool, host: PackedVector3Array, hhw: float) -> int:
+static func _trim_end(s: PackedVector3Array, from_start: bool, host_all: PackedVector3Array, hhw: float) -> int:
 	var n := s.size()
+	var host := _local_host(host_all, s[0] if from_start else s[n - 1], 260.0)
 	for k in mini(80, n / 2):
 		var i := k if from_start else n - 1 - k
 		if _min_dist_full(host, Vector2(s[i].x, s[i].z)) >= hhw + 6.0:
@@ -744,67 +752,65 @@ static func _bez(a: Vector3, b: Vector3, c: Vector3, t: float) -> Vector3:
 	return a.lerp(b, t).lerp(b.lerp(c, t), t)
 
 
-## Flared asphalt mouth where a road meets the edge of another one.
+static func _local_host(host: PackedVector3Array, centre: Vector3, radius: float) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var r2 := radius * radius
+	for q in host:
+		if (q.x - centre.x) * (q.x - centre.x) + (q.z - centre.z) * (q.z - centre.z) < r2:
+			out.append(q)
+	return out
+
+
+## Mouth where a road joins another: follows the joining road's own line and height,
+## widening smoothly towards the other road and stopping just inside its edge line.
 static func _mouth(c, s: PackedVector3Array, i: int, from_start: bool, host: PackedVector3Array, hhw: float, hw: float) -> void:
 	var n := s.size()
-	var p := s[i]
-	var away := s[clampi(i + (3 if from_start else -3), 0, n - 1)] - p
-	away.y = 0.0
-	if away.length() < 0.01:
+	var local := _local_host(host, s[i], 220.0)
+	if local.is_empty():
 		return
-	var t := away.normalized() # from the host into the joining road
-	var l := left_of(t)
-	# nearest host sample and its frame
-	var hi := 0
-	var bd := INF
-	for k in host.size():
-		var d := Vector2(host[k].x - p.x, host[k].z - p.z).length_squared()
-		if d < bd:
-			bd = d
-			hi = k
-	var hp := host[hi]
-	var th := host[mini(hi + 1, host.size() - 1)] - host[maxi(hi - 1, 0)]
-	th.y = 0.0
-	th = th.normalized()
-	var hn := left_of(th)
-	if hn.dot(p - hp) < 0.0:
-		hn = -hn
-	if th.dot(l) < 0.0:
-		th = -th
-	var flare := hw + 5.0
-	var e := hp + hn * hhw
-	var el := e + th * flare
-	var er := e - th * flare
-	var jl := p + l * hw
-	var jr := p - l * hw
-	var cl := hp + hn * hhw + th * th.dot(jl - hp)
-	var cr := hp + hn * hhw + th * th.dot(jr - hp)
-	var poly := PackedVector3Array([el - hn * 1.4, el])
-	for k in range(1, 8):
-		poly.append(_bez(el, cl, jl, k / 8.0))
-	poly.append(jl)
-	poly.append(jr)
-	for k in range(1, 8):
-		poly.append(_bez(jr, cr, er, k / 8.0))
-	poly.append(er)
-	poly.append(er - hn * 1.4)
-	var ctr := Vector3.ZERO
-	for q in poly:
-		ctr += q
-	ctr /= poly.size()
+	var edge := hhw - 1.4
+	var step := 1 if from_start else -1
+	# first sample (from the joining end) that is out at the host's edge
+	var k0 := 0 if from_start else n - 1
+	while k0 != i and _min_dist_full(local, Vector2(s[k0].x, s[k0].z)) < edge:
+		k0 += step
+	var span := absi(i - k0)
+	if span < 1:
+		return
+	var lefts := PackedVector3Array()
+	var rights := PackedVector3Array()
+	var k := k0
+	while true:
+		var u := float(absi(k - k0)) / span
+		var wh := hw + 5.0 * (1.0 - u) * (1.0 - u)
+		var t := tangent(s, k, false)
+		var l := left_of(t)
+		var y := s[k].y + 0.06
+		for side in 2:
+			var dir := l if side == 0 else -l
+			var w := wh
+			# never reach further into the joined road than its edge strip
+			var q := s[k] + dir * w
+			var tries := 0
+			while _min_dist_full(local, Vector2(q.x, q.z)) < edge and w > hw * 0.5 and tries < 12:
+				w *= 0.85
+				q = s[k] + dir * w
+				tries += 1
+			q.y = y
+			if side == 0:
+				lefts.append(q)
+			else:
+				rights.append(q)
+		if k == i:
+			break
+		k += step
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var y0 := hp.y
-	var y1 := p.y
-	for k in poly.size():
-		var q1 := poly[k]
-		var q2 := poly[(k + 1) % poly.size()]
-		for v in [ctr, q1, q2]:
-			var vv: Vector3 = v
-			var w := clampf((vv - hp).dot(hn) / maxf((p - hp).dot(hn), 0.1), 0.0, 1.0)
+	for j in lefts.size() - 1:
+		for v in [lefts[j], rights[j], rights[j + 1], lefts[j], rights[j + 1], lefts[j + 1]]:
 			st.set_normal(Vector3.UP)
 			st.set_uv(Vector2(0.5, 0.0))
-			st.add_vertex(Vector3(vv.x, lerpf(y0, y1, w) + 0.06, vv.z))
+			st.add_vertex(v)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	var m := ShaderMaterial.new()
@@ -814,10 +820,10 @@ static func _mouth(c, s: PackedVector3Array, i: int, from_start: bool, host: Pac
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	c.add_child(mi)
-	var mp := PackedVector2Array()
-	for q in poly:
-		mp.append(Vector2(q.x, q.z))
-	c.map_polys.append(mp)
+	# map: one small convex quad per segment (draws correctly along curves)
+	for j in lefts.size() - 1:
+		c.map_polys.append(PackedVector2Array([Vector2(lefts[j].x, lefts[j].z), Vector2(rights[j].x, rights[j].z),
+			Vector2(rights[j + 1].x, rights[j + 1].z), Vector2(lefts[j + 1].x, lefts[j + 1].z)]))
 
 
 static func _near_gap(p: Vector3, gaps: Array, extra: float = 0.0) -> bool:
@@ -942,14 +948,17 @@ static func _bridge(c, s: PackedVector3Array, hw: float, i0: int, i1: int, lower
 
 static func _expressway_dressing(c, s: PackedVector3Array, hw: float, gaps: Array, gantry: int) -> int:
 	var n := s.size()
-	var k := 0
-	for i in range(10, n - 10, 25):
-		if _near_gap(s[i], gaps, 4.0) or c.ZONE.has_point(Vector2(s[i].x, s[i].z)):
+	# Lamps in pairs on both sides, evenly every 60 m
+	for i in range(15, n - 15, 30):
+		if _near_gap(s[i], gaps, 6.0) or c.ZONE.has_point(Vector2(s[i].x, s[i].z)):
 			continue
-		var side := 1.0 if k % 2 == 0 else -1.0
-		var l := left_of(tangent(s, i, false)) * side
-		_tall_lamp(c, s[i] + l * (hw + 1.6), -l, "sodium", Color(1.0, 0.62, 0.28), 6.0, 22.0)
-		k += 1
+		var t := tangent(s, i, false)
+		for side: float in [-1.0, 1.0]:
+			var l := left_of(t) * side
+			var base := s[i] + l * (hw + 1.6)
+			if c.near_road(base.x, base.z, 0.3):
+				continue
+			_tall_lamp(c, base, -l, "sodium", Color(1.0, 0.62, 0.28), 6.0, 22.0)
 	for i in range(160, n - 60, 330):
 		if _near_gap(s[i], gaps, 20.0):
 			continue
@@ -980,15 +989,16 @@ static func _mountain_dressing(c, s: PackedVector3Array, hw: float, gaps: Array)
 			var p := edge(s, i, false, side, hw + 1.1)
 			c.add_box("vend2", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
 			c.add_box("reflector", p + Vector3(0, 0.95, 0), Vector3(0.14, 0.12, 0.14))
-	# Sparse warm lamps
-	var k := 0
-	for i in range(30, n - 30, 40):
-		if _near_gap(s[i], gaps, 3.0):
-			continue
-		var side := 1.0 if k % 2 == 0 else -1.0
-		var l := left_of(tangent(s, i, false)) * side
-		_tall_lamp(c, s[i] + l * (hw + 2.1), -l, "lamp", Color(1.0, 0.72, 0.4), 5.0, 18.0)
-		k += 1
+	# Coastal / country roads: lamps always on the same side, every 50 m
+	if hw >= 5.0:
+		for i in range(25, n - 25, 25):
+			if _near_gap(s[i], gaps, 3.0):
+				continue
+			var l := left_of(tangent(s, i, false))
+			var base := s[i] + l * (hw + 2.1)
+			if c.near_road(base.x, base.z, 0.3):
+				continue
+			_tall_lamp(c, base, -l, "lamp", Color(1.0, 0.72, 0.4), 5.0, 18.0)
 	_chevrons(c, s, hw, gaps)
 
 
@@ -1157,7 +1167,7 @@ static func _village(c, s: PackedVector3Array, centre: int, hw: float, rng: Rand
 		j += 7
 	# A few street lamps through the village
 	for k in range(centre - 40, centre + 41, 20):
-		var l := left_of(tangent(s, k, false)) * (1.0 if k % 40 == 0 else -1.0)
+		var l := left_of(tangent(s, k, false))
 		var base := s[k] + l * (hw + 1.4)
 		if c.near_road(base.x, base.z, 0.3):
 			continue

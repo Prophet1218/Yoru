@@ -3,8 +3,9 @@ extends Control
 
 signal reset_pressed
 signal map_pressed
+signal mode_pressed
 
-const LABELS := {"gas": "GÁZ", "brake": "FÉK", "hand": "KÉZIFÉK", "reset": "ÚJRA", "map": "TÉRKÉP"}
+var LABELS := {"gas": "GÁZ", "brake": "FÉK", "hand": "KÉZIFÉK", "reset": "ÚJRA", "map": "TÉRKÉP", "mode": "FIZIKA: YORU"}
 
 var steer := 0.0
 var gas := 0.0
@@ -48,6 +49,7 @@ func _layout() -> void:
 		"hand": Rect2(s.x - m * 2.0 - 290.0, s.y - m - 246.0, 150.0, 100.0),
 		"reset": Rect2(s.x - m - 84.0, m, 84.0, 52.0),
 		"map": Rect2(s.x - m - 84.0 - 12.0 - 110.0, m, 110.0, 52.0),
+		"mode": Rect2(s.x - m - 84.0 - 24.0 - 110.0 - 170.0, m, 170.0, 52.0),
 	}
 	queue_redraw()
 
@@ -73,6 +75,8 @@ func _input(event: InputEvent) -> void:
 					reset_pressed.emit()
 				elif btn == "map":
 					map_pressed.emit()
+				elif btn == "mode":
+					mode_pressed.emit()
 				get_viewport().set_input_as_handled()
 		else:
 			_touches.erase(e.index)
@@ -81,7 +85,7 @@ func _input(event: InputEvent) -> void:
 		var d := make_input_local(event) as InputEventScreenDrag
 		if _touches.has(d.index):
 			var btn := _hit(d.position)
-			if btn != "" and btn != "reset" and btn != "map":
+			if btn != "" and btn != "reset" and btn != "map" and btn != "mode":
 				_touches[d.index] = btn
 			_refresh()
 
@@ -117,6 +121,11 @@ func _draw() -> void:
 			draw_colored_polygon(PackedVector2Array([c + Vector2(24, 0), c + Vector2(-16, -26), c + Vector2(-16, 26)]), col)
 		else:
 			var txt: String = LABELS[key]
-			var fs := 15 if (key == "reset" or key == "map") else 21
+			var fs := 15 if (key == "reset" or key == "map" or key == "mode") else 21
 			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			draw_string(font, c + Vector2(-w * 0.5, fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+
+func set_mode_label(classic: bool) -> void:
+	LABELS["mode"] = "FIZIKA: KLASSZIKUS" if classic else "FIZIKA: YORU"
+	queue_redraw()

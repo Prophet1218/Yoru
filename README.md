@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.9.0
+# Yoru 夜 – 1.10.0
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -13,6 +13,15 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Újdonságok az 1.10.0-ban
+
+- **Új ikon**: a GT-R szemből, neon háttérrel és piros 夜 felirattal.
+- **Második fizikai mód**: „Klasszikus” (Marco Monster / spacejack carphysics2d). Váltás a jobb felső **FIZIKA** gombbal (PC-n: P). A választás mentődik.
+- **Torkolatok**: a mellékút saját vonalán és magasságán szélesedik a főút felé. Lapos szögnél sincs többé lebegő ék.
+- **Minimap**: látszik a sziget (zöld, hegyek, tenger).
+- **Lámpák**: autópályán és a Wangan gyűrűn párban, hegyi utakon a hajtűk külső ívén, parti utakon egy oldalon. Csatlakozásoknál és más utakon nincs lámpa.
+- **Útfelület**: világosabb aszfalt, folytonos szélső vonal, éjjel fénylő felfestés, és eltérő árnyalatú leállósáv az autópályán.
 
 ## Újdonságok az 1.9.0-ban
 
@@ -147,5 +156,6 @@ települ a korábbira).
 ## Források
 
 - Kenney asset csomagok (Car Kit, Nature Kit, City Kit Roads, City Kit Commercial) – [kenney.nl](https://kenney.nl), CC0
+- Klasszikus fizikai mód: [spacejack/carphysics2d](https://github.com/spacejack/carphysics2d) (Mike Linkovich, MIT), Marco Monster „Car Physics for Games” írása alapján
 - Autómodell: ["Nissan GTR"](https://sketchfab.com) – David Sirera, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - A sziget domborzatát és útjait a `tools/worldgen/gen.py` generálja (`world/` mappa). Módosítás után: `python3 tools/worldgen/gen.py elonezet.png`

@@ -9,6 +9,7 @@ var polys: Array = []
 var bounds := Rect2()
 var px := 1.5
 var terrain = null
+var _island_tex: ImageTexture # kept alive: the map is drawn once into a viewport
 
 
 func to_map(p: Vector2) -> Vector2:
@@ -44,7 +45,9 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.07, 0.11, 0.08))
 	if terrain != null:
 		var tb: Rect2 = terrain.bounds()
-		draw_texture_rect(_island_texture(), Rect2(to_map(tb.position), tb.size * px), false)
+		if _island_tex == null:
+			_island_tex = _island_texture()
+		draw_texture_rect(_island_tex, Rect2(to_map(tb.position), tb.size * px), false)
 	else:
 		var wz := to_map(Vector2(0, Districts.SEAWALL_Z)).y
 		draw_rect(Rect2(Vector2(0, wz), Vector2(size.x, size.y - wz)), Color(0.05, 0.1, 0.2))

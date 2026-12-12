@@ -36,6 +36,7 @@ var traffic: Traffic
 var peds: Pedestrians
 var train: Train
 var map_view: MapView
+var _physics_mode := 0
 var _view: TextureRect
 
 var _cam_target := Vector3.ZERO
@@ -128,9 +129,13 @@ func _ready() -> void:
 	ui.add_child(map_view)
 	map_view.setup(city)
 	touch.map_pressed.connect(map_view.toggle)
+	touch.mode_pressed.connect(_toggle_physics)
+	touch.set_mode_label(car.physics_mode == 1)
 	drift.banked.connect(_on_banked)
 	drift.failed.connect(hud.show_failed)
 	_load_best()
+	car.physics_mode = _physics_mode
+	touch.set_mode_label(car.physics_mode == 1)
 
 
 func _setup_environment() -> void:
@@ -328,12 +333,27 @@ func _load_best() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
 		_best = int(cfg.get_value("score", "best", 0))
+		_physics_mode = int(cfg.get_value("settings", "physics", 0))
 
 
 func _save_best() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("score", "best", _best)
+	cfg.set_value("settings", "physics", car.physics_mode if car else _physics_mode)
 	cfg.save(SAVE_PATH)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_P:
+		_toggle_physics()
+
+
+## Switch between the Yoru physics and the classic (carphysics2d) model.
+func _toggle_physics() -> void:
+	car.physics_mode = 1 - car.physics_mode
+	car.yaw_rate = 0.0
+	touch.set_mode_label(car.physics_mode == 1)
+	_save_best()
 
 
 func _notification(what: int) -> void:

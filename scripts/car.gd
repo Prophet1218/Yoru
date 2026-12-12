@@ -92,6 +92,9 @@ var front_slip := 0.0
 var wheelspin := false
 var boost := 0.0 # turbo boost 0..1
 var drift_amount := 0.0 # 0..1, ramps up while the car is sliding
+## 0 = Yoru (tyre model + arcade drift layer), 1 = classic (Marco Monster /
+## spacejack carphysics2d, MIT licence, adapted)
+var physics_mode := 0
 
 var _recent_load := 0.0
 var _flame_t := 0.0
@@ -311,6 +314,11 @@ func _update_controls(delta: float) -> void:
 
 	# Steering: less lock at speed + automatic countersteer while sliding.
 	var speed_factor := lerpf(1.0, 0.36, clampf(speed / 45.0, 0.0, 1.0))
+	if physics_mode == 1:
+		# carphysics2d "safe steering": less lock at speed, no assists
+		var cl := -in_steer * CLASSIC_MAX_STEER * (1.0 - minf(speed, 250.0) / 280.0)
+		steer_angle = move_toward(steer_angle, cl, 4.0 * delta)
+		return
 	var target := -in_steer * MAX_STEER * speed_factor
 	if speed > 3.0 and v_long > 0.0:
 		target += clampf(-body_slip, -MAX_STEER, MAX_STEER) * STEER_ASSIST * (1.0 - absf(in_steer) * 0.3)
@@ -392,7 +400,89 @@ func _torque(r: float) -> float:
 	return lerpf(395.0, 300.0, (r - 5600.0) / (REDLINE - 5600.0))
 
 
+# --- Classic mode (adapted from spacejack/carphysics2d, MIT) -----------------
+const CLASSIC_MAX_STEER := 0.6
+const CLASSIC_TIRE_GRIP := 2.0
+const CLASSIC_LOCK_GRIP := 0.7
+const CLASSIC_WEIGHT_TRANSFER := 0.2
+const CLASSIC_CS_FRONT := 5.0
+const CLASSIC_CS_REAR := 5.2
+const CLASSIC_AIR := 1.6
+const CLASSIC_ROLL := 8.0
+const CLASSIC_EBRAKE := 12000.0 / 2.5
+
+
+func _integrate_classic(h: float) -> void:
+	var fwd := Vector2(-sin(heading), -cos(heading))
+	var right := Vector2(cos(heading), -sin(heading))
+	var vx := vel2.dot(fwd)
+	var vy := vel2.dot(right)
+	var yaw_r := -yaw_rate # positive = turning right (carphysics2d convention)
+	var st := -steer_angle
+	var wb := CG_FRONT + CG_REAR
+	var wf := MASS * (CG_REAR / wb * GRAVITY - CLASSIC_WEIGHT_TRANSFER * _long_accel * CG_HEIGHT / wb)
+	var wr := MASS * (CG_FRONT / wb * GRAVITY + CLASSIC_WEIGHT_TRANSFER * _long_accel * CG_HEIGHT / wb)
+	if airborne:
+		wf = 0.0
+		wr = 0.0
+	var ysf := CG_FRONT * yaw_r
+	var ysr := -CG_REAR * yaw_r
+	var slip_f := atan2(vy + ysf, absf(vx)) - signf(vx) * st
+	var slip_r := atan2(vy + ysr, absf(vx))
+	var eb := 1.0 if in_handbrake else 0.0
+	var grip_f := CLASSIC_TIRE_GRIP * grip_scale
+	var grip_r := CLASSIC_TIRE_GRIP * grip_scale * (1.0 - eb * (1.0 - CLASSIC_LOCK_GRIP))
+	var ff := clampf(-CLASSIC_CS_FRONT * slip_f, -grip_f, grip_f) * wf
+	var fr := clampf(-CLASSIC_CS_REAR * slip_r, -grip_r, grip_r) * wr
+	# engine + gearbox from the Yoru model (same rpm, sound and shifting)
+	var ratio: float = REVERSE_RATIO * FINAL_DRIVE
+	if gear > 0:
+		var g: float = GEARS[gear - 1]
+		ratio = g * FINAL_DRIVE
+	rpm = clampf(maxf(absf(vx) / WHEEL_RADIUS * ratio * 60.0 / TAU, IDLE_RPM + throttle_effective * 2600.0 * clampf(1.0 - speed / 7.0, 0.0, 1.0)), IDLE_RPM, REDLINE + 150.0)
+	var torque := _torque(rpm) * throttle_effective * (0.72 + 0.28 * boost) * POWER
+	if rpm >= REDLINE or _shift_timer > 0.0 or in_handbrake:
+		torque = 0.0
+	var drive := torque * ratio * EFFICIENCY / WHEEL_RADIUS
+	if gear < 0:
+		drive = -drive
+	if throttle_effective < 0.05 and gear > 0:
+		drive -= signf(vx) * ENGINE_BRAKE * 0.6 * ratio * EFFICIENCY / WHEEL_RADIUS * (0.35 + 0.65 * rpm / REDLINE)
+	var brk := minf(_brake_input * BRAKE_FORCE + eb * CLASSIC_EBRAKE, BRAKE_FORCE)
+	var tx := drive - brk * signf(vx)
+	var dx := -CLASSIC_ROLL * vx - CLASSIC_AIR * vx * absf(vx)
+	var dy := -CLASSIC_ROLL * vy - CLASSIC_AIR * vy * absf(vy)
+	var ax := (dx + tx) / MASS
+	var ay := (dy + cos(st) * ff + fr) / MASS
+	var accel := fwd * ax + right * ay
+	if _wall_t > 0.0:
+		var an := accel.dot(_wall_n)
+		if an < 0.0:
+			accel -= _wall_n * an
+	vel2 += accel * h
+	var torque_yaw := ff * CG_FRONT - fr * CG_REAR
+	var spd := vel2.length()
+	if spd < 0.5 and throttle_effective < 0.05:
+		vel2 = Vector2.ZERO
+		torque_yaw = 0.0
+		yaw_r = 0.0
+	yaw_r += torque_yaw / (MASS * 1.0) * h
+	yaw_rate = -yaw_r
+	heading += yaw_rate * h
+	var k := 1.0 - exp(-8.0 * h)
+	_long_accel = lerpf(_long_accel, ax, k)
+	_lat_accel = lerpf(_lat_accel, ay, k)
+	wheelspin = absf(drive) > grip_r * wr * 0.95
+	rear_slip = clampf((absf(vy + ysr) - 1.6) / 5.0, 0.0, 1.0)
+	if in_handbrake and spd > 3.0:
+		rear_slip = 1.0
+	front_slip = clampf((absf(vy + ysf) - 2.5) / 6.0, 0.0, 1.0)
+
+
 func _integrate(h: float) -> void:
+	if physics_mode == 1:
+		_integrate_classic(h)
+		return
 	var fwd := Vector2(-sin(heading), -cos(heading))
 	var right := Vector2(cos(heading), -sin(heading))
 	var sa := heading + steer_angle
