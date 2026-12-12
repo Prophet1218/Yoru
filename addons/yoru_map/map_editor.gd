@@ -38,8 +38,11 @@ var _chunks: Array[MeshInstance3D] = []
 var _preview: Node3D
 var _road_meshes := {}      # road id -> MeshInstance3D
 var _junction_meshes := {}  # node id -> MeshInstance3D
-var _overlay_mesh: ImmediateMesh
+var _overlay_mesh: ImmediateMesh      # road lines and junction circles (changes with the map)
+var _handles_mesh: ImmediateMesh      # points, hover, snap, drawing, brush (changes with the mouse)
 var _overlay_mat: StandardMaterial3D
+var _last_hover_text := ""
+var _last_pick_screen := Vector2.INF
 var _undo: Array = []
 var _redo: Array = []
 var _drawing: Array[Vector2] = []
@@ -89,6 +92,9 @@ func reload() -> void:
 	_overlay_mesh = ImmediateMesh.new()
 	var ov := MeshInstance3D.new()
 	ov.mesh = _overlay_mesh
+	_handles_mesh = ImmediateMesh.new()
+	var hv := MeshInstance3D.new()
+	hv.mesh = _handles_mesh
 	_overlay_mat = StandardMaterial3D.new()
 	_overlay_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_overlay_mat.vertex_color_use_as_albedo = true
@@ -97,6 +103,7 @@ func reload() -> void:
 	_overlay_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_overlay_mat.render_priority = 10
 	add_child(ov)
+	add_child(hv)
 	_undo.clear()
 	_redo.clear()
 	selection = {}
@@ -367,6 +374,12 @@ func _arm_handle(ri: int, end: int) -> Vector2:
 
 
 func _redraw() -> void:
+	_redraw_static()
+	_redraw_handles()
+
+
+## Road lines and junction circles: only when the map changes.
+func _redraw_static() -> void:
 	if _overlay_mesh == null:
 		return
 	_overlay_mesh.clear_surfaces()
@@ -380,10 +393,22 @@ func _redraw() -> void:
 		if int(r["id"]) == sel_rid:
 			col = Color(1, 1, 1)
 		col.a = 0.9 if int(r["id"]) == sel_rid else 0.55
-		_ribbon(_splines[ri], maxf(hs * 0.12, 0.6), col)
+		_ribbon(_overlay_mesh, _splines[ri], maxf(hs * 0.12, 0.6), col)
 	for n in m["nodes"]:
 		var nid := int(n["id"])
-		_ring(Vector2(n["x"], n["z"]), float(_radii.get(nid, 10.0)), maxf(hs * 0.12, 0.6), Color(1, 1, 1, 0.7))
+		_ring(_overlay_mesh, Vector2(n["x"], n["z"]), float(_radii.get(nid, 10.0)), maxf(hs * 0.12, 0.6), Color(1, 1, 1, 0.7))
+	_overlay_mesh.surface_end()
+
+
+## Handles, hover and snap highlights, road being drawn, brush: cheap, follows the mouse.
+func _redraw_handles() -> void:
+	if _handles_mesh == null:
+		return
+	var im := _handles_mesh
+	im.clear_surfaces()
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _overlay_mat)
+	var roads: Array = m["roads"]
+	var hs := _handle_size()
 	for ri in roads.size():
 		var r: Dictionary = roads[ri]
 		for end in 2:
@@ -391,22 +416,20 @@ func _redraw() -> void:
 				continue
 			var h := {"kind": "arm", "rid": int(r["id"]), "end": end}
 			var c: Color = ROAD_COLORS.get(r["type"], Color.WHITE)
-			_diamond(_arm_handle(ri, end), hs * 0.55, _handle_color(h, c))
-	for ri in roads.size():
-		var r: Dictionary = roads[ri]
+			_diamond(im, _arm_handle(ri, end), hs * 0.55, _handle_color(h, c))
 		var pts: Array = r["pts"]
 		for k in pts.size():
 			var is_end := k == 0 or k == pts.size() - 1
 			if (k == 0 and int(r["a"]) >= 0) or (k == pts.size() - 1 and int(r["b"]) >= 0):
 				continue
 			var h := {"kind": "point", "rid": int(r["id"]), "i": k}
-			_square(pts[k], hs * (0.7 if is_end else 0.45), _handle_color(h, Color(1, 0.85, 0.2) if is_end else Color(1, 1, 1, 0.95)))
+			_square(im, pts[k], hs * (0.7 if is_end else 0.45), _handle_color(h, Color(1, 0.85, 0.2) if is_end else Color(1, 1, 1, 0.95)))
 	for n in m["nodes"]:
 		var h := {"kind": "node", "id": int(n["id"])}
-		_square(Vector2(n["x"], n["z"]), hs * 0.75, _handle_color(h, Color(0.3, 1.0, 0.4)))
+		_square(im, Vector2(n["x"], n["z"]), hs * 0.75, _handle_color(h, Color(0.3, 1.0, 0.4)))
 	if not _snap.is_empty():
 		var sp: Vector2 = _snap["pos"]
-		_ring(sp, hs * 1.6, maxf(hs * 0.25, 1.0), Color(1, 0.3, 0.9))
+		_ring(im, sp, hs * 1.6, maxf(hs * 0.25, 1.0), Color(1, 0.3, 0.9))
 	if not _drawing.is_empty():
 		var pts: Array = _drawing.duplicate()
 		if _mouse_world != Vector3.INF:
@@ -414,12 +437,12 @@ func _redraw() -> void:
 		if pts.size() >= 2:
 			var c := ROAD_COLORS.get(road_type, Color.WHITE) as Color
 			c.a = 0.6
-			_ribbon(RoadNet.catmull(pts, false, 3.0), float(RoadNet.TYPES[road_type]["width"]) * 0.5, c)
+			_ribbon(im, RoadNet.catmull(pts, false, 4.0), float(RoadNet.TYPES[road_type]["width"]) * 0.5, c)
 		for p in _drawing:
-			_square(p, hs * 0.5, Color(1, 0.9, 0.2))
+			_square(im, p, hs * 0.5, Color(1, 0.9, 0.2))
 	if tool in BRUSHES and _mouse_world != Vector3.INF:
-		_ring(Vector2(_mouse_world.x, _mouse_world.z), brush_radius, maxf(hs * 0.15, 1.0), Color(1, 1, 1, 0.8))
-	_overlay_mesh.surface_end()
+		_ring(im, Vector2(_mouse_world.x, _mouse_world.z), brush_radius, maxf(hs * 0.15, 1.0), Color(1, 1, 1, 0.8))
+	im.surface_end()
 
 
 func _same_handle(a: Dictionary, b: Dictionary) -> bool:
@@ -443,10 +466,10 @@ func _handle_color(h: Dictionary, base: Color) -> Color:
 	return base
 
 
-func _ribbon(s: PackedVector2Array, hw: float, col: Color) -> void:
+func _ribbon(im: ImmediateMesh, s: PackedVector2Array, hw: float, col: Color) -> void:
 	if s.size() < 2:
 		return
-	_overlay_mesh.surface_set_color(col)
+	im.surface_set_color(col)
 	for i in s.size() - 1:
 		var a := s[i]
 		var b := s[i + 1]
@@ -457,33 +480,33 @@ func _ribbon(s: PackedVector2Array, hw: float, col: Color) -> void:
 		var b1 := Vector3(b.x + l.x, _y(b), b.y + l.y)
 		var b2 := Vector3(b.x - l.x, _y(b), b.y - l.y)
 		for v in [a1, a2, b2, a1, b2, b1]:
-			_overlay_mesh.surface_add_vertex(v)
+			im.surface_add_vertex(v)
 
 
-func _square(p: Vector2, r: float, col: Color) -> void:
-	_overlay_mesh.surface_set_color(col)
+func _square(im: ImmediateMesh, p: Vector2, r: float, col: Color) -> void:
+	im.surface_set_color(col)
 	var y := _y(p) + 0.5
 	var a := Vector3(p.x - r, y, p.y - r)
 	var b := Vector3(p.x + r, y, p.y - r)
 	var c := Vector3(p.x + r, y, p.y + r)
 	var d := Vector3(p.x - r, y, p.y + r)
 	for v in [a, b, c, a, c, d]:
-		_overlay_mesh.surface_add_vertex(v)
+		im.surface_add_vertex(v)
 
 
-func _diamond(p: Vector2, r: float, col: Color) -> void:
-	_overlay_mesh.surface_set_color(col)
+func _diamond(im: ImmediateMesh, p: Vector2, r: float, col: Color) -> void:
+	im.surface_set_color(col)
 	var y := _y(p) + 0.5
 	var a := Vector3(p.x - r, y, p.y)
 	var b := Vector3(p.x, y, p.y - r)
 	var c := Vector3(p.x + r, y, p.y)
 	var d := Vector3(p.x, y, p.y + r)
 	for v in [a, b, c, a, c, d]:
-		_overlay_mesh.surface_add_vertex(v)
+		im.surface_add_vertex(v)
 
 
-func _ring(p: Vector2, r: float, w: float, col: Color) -> void:
-	_overlay_mesh.surface_set_color(col)
+func _ring(im: ImmediateMesh, p: Vector2, r: float, w: float, col: Color) -> void:
+	im.surface_set_color(col)
 	var seg := 40
 	for k in seg:
 		var o0 := Vector2(cos(TAU * k / seg), sin(TAU * k / seg))
@@ -497,7 +520,7 @@ func _ring(p: Vector2, r: float, w: float, col: Color) -> void:
 		var w0 := Vector3(q0.x, _y(q0), q0.y)
 		var w1 := Vector3(q1.x, _y(q1), q1.y)
 		for v in [v0, v1, w1, v0, w1, w0]:
-			_overlay_mesh.surface_add_vertex(v)
+			im.surface_add_vertex(v)
 
 
 # ---------------------------------------------------------------------------
@@ -676,17 +699,18 @@ func handle_input(cam: Camera3D, event: InputEvent) -> bool:
 
 
 func _update_hover(cam: Camera3D, screen: Vector2) -> void:
-	var h := {}
-	if tool == "select":
-		h = _pick_handle(cam, screen)
-	var snap := {}
-	if tool == "draw":
-		snap = _snap_at(cam, screen, -1)
+	var h := _hover
+	var snap := _snap
+	# search for handles only when the mouse really moved (a few pixels)
+	if _last_pick_screen == Vector2.INF or screen.distance_to(_last_pick_screen) > 3.0:
+		_last_pick_screen = screen
+		h = _pick_handle(cam, screen) if tool == "select" else {}
+		snap = _snap_at(cam, screen, -1) if tool == "draw" else {}
 	var changed_h: bool = not _same_handle(h, _hover) or snap.get("pos", Vector2.INF) != _snap.get("pos", Vector2.INF)
 	_hover = h
 	_snap = snap
 	if changed_h or tool == "draw" or tool in BRUSHES:
-		_redraw()
+		_redraw_handles()
 	var txt := ""
 	if _mouse_world != Vector3.INF:
 		txt = "x %.0f  z %.0f  magasság %.0f m" % [_mouse_world.x, _mouse_world.z, height(_mouse_world.x, _mouse_world.z)]
@@ -702,7 +726,9 @@ func _update_hover(cam: Camera3D, screen: Vector2) -> void:
 			txt += "  ·  %s" % ("szabad útvég (húzd egy másik útra: összeolvad)" if (i == 0 or i == n - 1) else "töréspont (húzd: mozgatás)")
 	if not snap.is_empty():
 		txt += "  ·  csatlakozik: %s" % {"node": "kereszteződéshez", "end": "útvéghez", "road": "úthoz"}[snap["kind"]]
-	hover.emit(txt)
+	if txt != _last_hover_text:
+		_last_hover_text = txt
+		hover.emit(txt)
 
 
 func _select_press(cam: Camera3D, mb: InputEventMouseButton, hit: Vector3) -> void:
@@ -979,7 +1005,7 @@ func _draw_click(cam: Camera3D, screen: Vector2, p: Vector2) -> void:
 			_refresh()
 		_drawing.append(p)
 		changed.emit("Kattints a következő pontokra. Egy másik útra, útvégre vagy kereszteződésre kattintva oda csatlakozik és kész. Enter = kész szabad véggel, Esc = mégse.")
-		_redraw()
+		_redraw_handles()
 		return
 	if not target.is_empty() and p.distance_to(_drawing[0]) > 25.0:
 		var end_id := _junction_at(target)
@@ -987,7 +1013,7 @@ func _draw_click(cam: Camera3D, screen: Vector2, p: Vector2) -> void:
 		_finish(end_id)
 		return
 	_drawing.append(p)
-	_redraw()
+	_redraw_handles()
 
 
 func finish_drawing() -> void:
@@ -1123,7 +1149,7 @@ func set_tool(t: String) -> void:
 	tool = t
 	_hover = {}
 	_snap = {}
-	_redraw()
+	_redraw_handles()
 
 
 # ---------------------------------------------------------------------------
@@ -1169,7 +1195,7 @@ func _apply_brush(p: Vector3) -> void:
 	m["h"] = h
 	_rebuild_chunks_near(p, brush_radius)
 	dirty = true
-	_redraw()
+	_redraw_handles()
 
 
 # ---------------------------------------------------------------------------

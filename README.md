@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.12.0
+# Yoru 夜 – 1.12.1
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -13,6 +13,10 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Javítások az 1.12.1-ben
+
+- Térképszerkesztő: nem rángatózik, ha az egér egy pont fölé ér. A panel szövegei fix méretűek (nem rendezik újra az ablakot), a pontok és a kiemelés külön, kicsi rétegen frissülnek, a kurzor alatti keresés csak érdemi egérmozgásnál fut.
 
 ## Újdonságok az 1.12.0-ban
 

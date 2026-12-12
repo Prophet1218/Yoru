@@ -180,6 +180,9 @@ func _build_dock() -> VBoxContainer:
 	_sel_label = Label.new()
 	_sel_label.text = "Nincs kijelölés."
 	_sel_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sel_label.max_lines_visible = 2
+	_sel_label.clip_text = true
+	_sel_label.custom_minimum_size = Vector2(0, 40)
 	roads.add_child(_sel_label)
 	_radius_box = HBoxContainer.new()
 	var rl := Label.new()
@@ -235,14 +238,20 @@ func _build_dock() -> VBoxContainer:
 		(g1 if key in ["select", "draw"] else g2).add_child(b)
 	tabs.tab_changed.connect(_on_tab)
 	v.add_child(HSeparator.new())
+	# fixed-size text lines: changing text never resizes the dock (no layout jumps)
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.custom_minimum_size = Vector2(0, 60)
+	_status.max_lines_visible = 4
+	_status.clip_text = true
+	_status.custom_minimum_size = Vector2(0, 76)
+	_status.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	v.add_child(_status)
 	_hover_label = Label.new()
-	_hover_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hover_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_hover_label.clip_text = true
+	_hover_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_hover_label.add_theme_color_override("font_color", Color(1.0, 0.75, 0.4))
-	_hover_label.custom_minimum_size = Vector2(0, 40)
+	_hover_label.custom_minimum_size = Vector2(0, 22)
 	v.add_child(_hover_label)
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
