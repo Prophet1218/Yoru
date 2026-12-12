@@ -21,6 +21,7 @@ const TOOLS := [
 var _dock: VBoxContainer
 var _ed: MapEditor = null
 var _status: Label
+var _hover_label: Label
 var _sel_label: Label
 var _type: OptionButton
 var _radius_box: HBoxContainer
@@ -36,6 +37,8 @@ func _enter_tree() -> void:
 	_dock = _build_dock()
 	_dock.name = "Yoru térkép"
 	add_control_to_dock(DOCK_SLOT_RIGHT_UL, _dock)
+	# the map editor gets the 3D viewport's mouse even when another node is selected
+	set_input_event_forwarding_always_enabled()
 	scene_changed.connect(_on_scene_changed)
 	_on_scene_changed(EditorInterface.get_edited_scene_root())
 	print("Yoru térképszerkesztő betöltve")
@@ -58,7 +61,9 @@ func _edit(object: Object) -> void:
 
 
 func _forward_3d_gui_input(camera: Camera3D, event: InputEvent) -> int:
-	if _ed == null or not is_instance_valid(_ed):
+	if _ed == null or not is_instance_valid(_ed) or not _ed.is_inside_tree():
+		return AFTER_GUI_INPUT_PASS
+	if EditorInterface.get_edited_scene_root() != _ed:
 		return AFTER_GUI_INPUT_PASS
 	if _ed.handle_input(camera, event):
 		_sync_selection()
@@ -81,6 +86,8 @@ func _attach(ed: MapEditor) -> void:
 	_ed = ed
 	if not _ed.changed.is_connected(_on_changed):
 		_ed.changed.connect(_on_changed)
+	if not _ed.hover.is_connected(_on_hover):
+		_ed.hover.connect(_on_hover)
 	_ed.set_tool(_current_tool())
 	_ed.road_type = RoadNet.TYPE_ORDER[_type.selected]
 	_ed.brush_radius = _brush_size.value
@@ -94,6 +101,11 @@ func _on_changed(status: String) -> void:
 	if status != "":
 		_set_status(status)
 	_sync_selection()
+
+
+func _on_hover(t: String) -> void:
+	if _hover_label != null:
+		_hover_label.text = t
 
 
 func _set_status(t: String) -> void:
@@ -117,8 +129,8 @@ func _sync_selection() -> void:
 	_radius_box.visible = r >= 0.0
 	if r >= 0.0:
 		_radius.value = r
-	if _ed.selection.has("road"):
-		var t: String = _ed.m["roads"][int(_ed.selection["road"])]["type"]
+	var t: String = _ed.selected_road_type()
+	if t != "":
 		_type.selected = RoadNet.TYPE_ORDER.find(t)
 	_updating = false
 
@@ -128,7 +140,7 @@ func _sync_selection() -> void:
 
 func _build_dock() -> VBoxContainer:
 	var v := VBoxContainer.new()
-	v.custom_minimum_size = Vector2(250, 0)
+	v.custom_minimum_size = Vector2(260, 0)
 	var title := Label.new()
 	title.text = "Yoru térképszerkesztő"
 	title.add_theme_font_size_override("font_size", 18)
@@ -138,76 +150,37 @@ func _build_dock() -> VBoxContainer:
 	open.pressed.connect(_do_open)
 	v.add_child(open)
 	var row := HBoxContainer.new()
-	var save := Button.new()
-	save.text = "Mentés"
-	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	save.pressed.connect(_do_save)
-	row.add_child(save)
-	var bake := Button.new()
-	bake.text = "Világ generálása"
+	row.add_child(_button("Mentés", _do_save))
+	var bake := _button("Világ generálása", _on_bake)
 	bake.tooltip_text = "Elmenti a térképet, és legenerálja belőle a játék világát (terep, utak, kereszteződések). Utána F5."
-	bake.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bake.pressed.connect(_on_bake)
 	row.add_child(bake)
 	v.add_child(row)
 	var row2 := HBoxContainer.new()
-	var undo := Button.new()
-	undo.text = "Visszavonás"
-	undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	undo.pressed.connect(_do_undo)
-	row2.add_child(undo)
-	var redo := Button.new()
-	redo.text = "Újra"
-	redo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	redo.pressed.connect(_do_redo)
-	row2.add_child(redo)
+	row2.add_child(_button("Visszavonás", _do_undo))
+	row2.add_child(_button("Újra", _do_redo))
 	v.add_child(row2)
-	v.add_child(HSeparator.new())
-	v.add_child(_label("Utak"))
+	var tabs := TabContainer.new()
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tabs.custom_minimum_size = Vector2(0, 330)
+	v.add_child(tabs)
+	# --- Roads tab
+	var roads := VBoxContainer.new()
+	roads.name = "Utak"
+	tabs.add_child(roads)
 	var g1 := GridContainer.new()
 	g1.columns = 2
-	v.add_child(g1)
-	v.add_child(_label("Domborzat"))
-	var g2 := GridContainer.new()
-	g2.columns = 2
-	v.add_child(g2)
-	for t in TOOLS:
-		var b := Button.new()
-		b.text = t[1]
-		b.toggle_mode = true
-		b.button_group = _group
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.button_pressed = t[0] == "select"
-		var key: String = t[0]
-		b.pressed.connect(_on_tool.bind(key))
-		_tool_buttons[key] = b
-		(g1 if key in ["select", "draw"] else g2).add_child(b)
-	v.add_child(_label("Útfajta (új utakhoz és a kijelölt úthoz)"))
+	roads.add_child(g1)
+	roads.add_child(_label("Útfajta (új utakhoz és a kijelölt úthoz)"))
 	_type = OptionButton.new()
 	for t in RoadNet.TYPE_ORDER:
 		_type.add_item(RoadNet.TYPES[t]["label"])
 	_type.item_selected.connect(_on_type)
-	v.add_child(_type)
-	v.add_child(_label("Ecset mérete (m)"))
-	_brush_size = HSlider.new()
-	_brush_size.min_value = 16
-	_brush_size.max_value = 400
-	_brush_size.value = 80
-	_brush_size.value_changed.connect(_on_brush_size)
-	v.add_child(_brush_size)
-	v.add_child(_label("Ecset erőssége"))
-	_brush_strength = HSlider.new()
-	_brush_strength.min_value = 5
-	_brush_strength.max_value = 100
-	_brush_strength.value = 50
-	_brush_strength.value_changed.connect(_on_brush_strength)
-	v.add_child(_brush_strength)
-	v.add_child(HSeparator.new())
-	v.add_child(_label("Kijelölés"))
+	roads.add_child(_type)
+	roads.add_child(_label("Kijelölés"))
 	_sel_label = Label.new()
 	_sel_label.text = "Nincs kijelölés."
 	_sel_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(_sel_label)
+	roads.add_child(_sel_label)
 	_radius_box = HBoxContainer.new()
 	var rl := Label.new()
 	rl.text = "Sugár (0 = auto)"
@@ -220,39 +193,84 @@ func _build_dock() -> VBoxContainer:
 	_radius.value_changed.connect(_on_radius)
 	_radius_box.add_child(_radius)
 	_radius_box.visible = false
-	v.add_child(_radius_box)
+	roads.add_child(_radius_box)
 	var row3 := HBoxContainer.new()
-	var delp := Button.new()
-	delp.text = "Kijelölt törlése"
+	var delp := _button("Kijelölt törlése", _do_delete)
 	delp.tooltip_text = "Töréspont, vagy két út közötti kereszteződés törlése (Delete)"
-	delp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	delp.pressed.connect(_do_delete)
 	row3.add_child(delp)
-	var delr := Button.new()
-	delr.text = "Út törlése"
-	delr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	delr.pressed.connect(_do_delete_road)
-	row3.add_child(delr)
-	v.add_child(row3)
-	var fin := Button.new()
-	fin.text = "Út kész (Enter)"
-	fin.pressed.connect(_do_finish)
-	v.add_child(fin)
+	row3.add_child(_button("Út törlése", _do_delete_road))
+	roads.add_child(row3)
+	roads.add_child(_button("Út kész (Enter)", _do_finish))
+	# --- Island tab (terrain)
+	var island := VBoxContainer.new()
+	island.name = "Sziget"
+	tabs.add_child(island)
+	var g2 := GridContainer.new()
+	g2.columns = 2
+	island.add_child(g2)
+	island.add_child(_label("Ecset mérete (m)"))
+	_brush_size = HSlider.new()
+	_brush_size.min_value = 16
+	_brush_size.max_value = 400
+	_brush_size.value = 80
+	_brush_size.value_changed.connect(_on_brush_size)
+	island.add_child(_brush_size)
+	island.add_child(_label("Ecset erőssége"))
+	_brush_strength = HSlider.new()
+	_brush_strength.min_value = 5
+	_brush_strength.max_value = 100
+	_brush_strength.value = 50
+	_brush_strength.value_changed.connect(_on_brush_strength)
+	island.add_child(_brush_strength)
+	for t in TOOLS:
+		var b := Button.new()
+		b.text = t[1]
+		b.toggle_mode = true
+		b.button_group = _group
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.button_pressed = t[0] == "select"
+		var key: String = t[0]
+		b.pressed.connect(_on_tool.bind(key))
+		_tool_buttons[key] = b
+		(g1 if key in ["select", "draw"] else g2).add_child(b)
+	tabs.tab_changed.connect(_on_tab)
 	v.add_child(HSeparator.new())
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(0, 60)
 	v.add_child(_status)
+	_hover_label = Label.new()
+	_hover_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hover_label.add_theme_color_override("font_color", Color(1.0, 0.75, 0.4))
+	_hover_label.custom_minimum_size = Vector2(0, 40)
+	v.add_child(_hover_label)
 	var help := Label.new()
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
-	help.text = """Kamera: jobb egérgomb + WASD, görgő = zoom, felülnézet: Num 7.
-Út rajzolása: kattints pontonként. Ha egy másik útra vagy kereszteződésre kattintasz, oda csatlakozik (kereszteződés jön létre), és kész. Enter = kész szabad véggel, Esc = mégse.
-Kijelölés: húzd a pontokat és kereszteződéseket. Dupla klikk egy úton = új töréspont. Delete = törlés.
-Ha a sziget távoli része nem látszik: a 3D nézet Nézet (Perspective) menüjében a Beállítások alatt növeld a Z-Far értékét (pl. 20000).
+	help.text = """Kamera: jobb egérgomb + WASD (Shift = gyors), görgő = zoom, felülnézet: Num 7.
+Összeolvasztás: fogd meg egy út végét (sárga négyzet), és húzd rá egy másik útra, kereszteződésre vagy útvégre – elengedéskor összeolvadnak (a rózsaszín kör mutatja, hova).
+Leválasztás: egy kereszteződésből a színes rombuszt húzd ki.
+Út rajzolása: kattints pontonként; másik útra kattintva oda csatlakozik, és kész. Enter = kész szabad véggel, Esc = mégse.
+Kijelölés: húzd a pontokat (fehér) és a kereszteződéseket (zöld). Dupla klikk egy úton = új töréspont. Delete = törlés.
+Ha a sziget távoli része nem látszik: a 3D nézet Perspektíva menüjében a Nézet beállításai alatt növeld a Z-Far értékét (pl. 20000).
 Ha kész: Világ generálása, aztán F5."""
 	v.add_child(help)
 	return v
+
+
+func _button(text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.pressed.connect(cb)
+	return b
+
+
+## Switching tabs picks that tab's main tool.
+func _on_tab(i: int) -> void:
+	var key := "select" if i == 0 else "raise"
+	(_tool_buttons[key] as Button).button_pressed = true
+	_on_tool(key)
 
 
 func _label(t: String) -> Label:

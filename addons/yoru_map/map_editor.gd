@@ -1,22 +1,30 @@
 @tool
 extends Node3D
-## Yoru map editor (open editor/terkepszerkeszto.tscn in Godot). Shows the island from
-## world/map.json and edits it with the tools of the "Yoru térkép" dock:
-## terrain brushes, drawing roads, junctions, moving and deleting points.
+## Yoru map editor (editor/terkepszerkeszto.tscn). Shows the island from world/map.json
+## with the real road surfaces and junctions, and edits it with the "Yoru térkép" dock:
+##  - drag a road end onto another road, junction or road end: they join automatically
+##    (a junction is created, or two ends of the same road type melt into one road);
+##  - drag a road end out of a junction: it detaches, and a road that then runs
+##    straight through melts back into one piece;
+##  - draw roads, move/insert/delete points, terrain brushes, undo.
 ## The plugin (plugin.gd) forwards the 3D viewport's mouse and keys here.
 
 const RoadNet := preload("res://scripts/roadnet.gd")
 const WorldBake := preload("res://scripts/world_bake.gd")
+const RoadMesh := preload("res://scripts/road_mesh.gd")
 
 signal changed(status: String)
+signal hover(text: String)
 
 const CHUNK := 32
-const PICK_PX := 16.0
+const PICK_PX := 18.0
+const SNAP_PX := 26.0
 const ROAD_COLORS := {
 	"autopalya": Color(1.0, 0.72, 0.25),
 	"hegyi": Color(0.78, 0.55, 1.0),
 	"parti": Color(0.3, 0.9, 0.85),
 }
+const BRUSHES := ["raise", "lower", "flatten", "smooth", "land", "sea"]
 
 var m: Dictionary = {}
 var tool := "select"
@@ -27,7 +35,9 @@ var selection: Dictionary = {}
 var dirty := false
 
 var _chunks: Array[MeshInstance3D] = []
-var _overlay: MeshInstance3D
+var _preview: Node3D
+var _road_meshes := {}      # road id -> MeshInstance3D
+var _junction_meshes := {}  # node id -> MeshInstance3D
 var _overlay_mesh: ImmediateMesh
 var _overlay_mat: StandardMaterial3D
 var _undo: Array = []
@@ -35,11 +45,14 @@ var _redo: Array = []
 var _drawing: Array[Vector2] = []
 var _draw_start: Array = []
 var _mouse_world := Vector3.INF
+var _cam: Camera3D
 var _dragging := false
 var _drag_moved := false
+var _detached := false
+var _snap: Dictionary = {}
+var _hover: Dictionary = {}
 var _brush_last := Vector3.INF
 var _flatten_h := 0.0
-var _cam_pos := Vector3(0, 1500, 0)
 var _splines: Array = []
 var _radii := {}
 
@@ -47,22 +60,35 @@ var _radii := {}
 func _ready() -> void:
 	if not Engine.is_editor_hint():
 		return
+	# The map node stays where it is: everything is placed in world coordinates.
+	set_meta("_edit_lock_", true)
+	set_notify_transform(true)
 	reload()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED and transform != Transform3D.IDENTITY:
+		transform = Transform3D.IDENTITY
 
 
 func reload() -> void:
 	for ch in get_children():
 		ch.queue_free()
 	_chunks.clear()
+	_road_meshes.clear()
+	_junction_meshes.clear()
+	transform = Transform3D.IDENTITY
 	m = RoadNet.load_map()
 	if m.is_empty():
 		changed.emit("Nem található a world/map.json.")
 		return
 	_build_terrain()
 	_build_sea()
+	_preview = Node3D.new()
+	add_child(_preview)
 	_overlay_mesh = ImmediateMesh.new()
-	_overlay = MeshInstance3D.new()
-	_overlay.mesh = _overlay_mesh
+	var ov := MeshInstance3D.new()
+	ov.mesh = _overlay_mesh
 	_overlay_mat = StandardMaterial3D.new()
 	_overlay_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_overlay_mat.vertex_color_use_as_albedo = true
@@ -70,12 +96,12 @@ func reload() -> void:
 	_overlay_mat.no_depth_test = true
 	_overlay_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_overlay_mat.render_priority = 10
-	add_child(_overlay)
+	add_child(ov)
 	_undo.clear()
 	_redo.clear()
 	selection = {}
 	dirty = false
-	_refresh_roads()
+	_refresh()
 	changed.emit("Betöltve: %d út, %d kereszteződés." % [m["roads"].size(), m["nodes"].size()])
 
 
@@ -122,10 +148,10 @@ func _build_chunk(mi: MeshInstance3D) -> void:
 	var w := ex - cx + 1
 	for iz in range(cz, ez + 1):
 		for ix in range(cx, ex + 1):
-			var y := h[iz * nx + ix]
+			var y: float = h[iz * nx + ix]
 			verts.append(Vector3(x0 + ix * st, maxf(y, -2.0), z0 + iz * st))
-			var hx := h[iz * nx + mini(ix + 1, nx - 1)] - h[iz * nx + maxi(ix - 1, 0)]
-			var hz := h[mini(iz + 1, nz - 1) * nx + ix] - h[maxi(iz - 1, 0) * nx + ix]
+			var hx: float = h[iz * nx + mini(ix + 1, nx - 1)] - h[iz * nx + maxi(ix - 1, 0)]
+			var hz: float = h[mini(iz + 1, nz - 1) * nx + ix] - h[maxi(iz - 1, 0) * nx + ix]
 			var n := Vector3(-hx, 2.0 * st, -hz).normalized()
 			var shade := clampf(n.dot(Vector3(-0.5, 0.75, -0.45).normalized()) * 1.1, 0.35, 1.15)
 			cols.append(_height_color(y) * shade)
@@ -182,21 +208,162 @@ func _rebuild_chunks_near(p: Vector3, radius: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Overlay: roads, control points, junctions
+# Road network helpers
 
-func _refresh_roads() -> void:
+func _ri(rid: int) -> int:
+	var roads: Array = m["roads"]
+	for i in roads.size():
+		if int(roads[i]["id"]) == rid:
+			return i
+	return -1
+
+
+func _road(rid: int) -> Dictionary:
+	var i := _ri(rid)
+	return m["roads"][i] if i >= 0 else {}
+
+
+## Splines and junction radii for every road (after any change of the network).
+func _compute() -> void:
 	_splines.clear()
 	var roads: Array = m["roads"]
 	for ri in roads.size():
-		_splines.append(RoadNet.road_spline(m, ri, 4.0))
+		_splines.append(RoadNet.road_spline(m, ri))
 	_radii.clear()
 	for n in m["nodes"]:
 		_radii[int(n["id"])] = RoadNet.junction_radius(m, int(n["id"]), _splines)
+
+
+func _refresh(dirty_rids: Array = [], dirty_nids: Array = []) -> void:
+	_compute()
+	_rebuild_preview(dirty_rids, dirty_nids)
 	_redraw()
 
 
+## Live road preview: the same road surfaces and junctions the game builds, laid on the
+## painted terrain (exact heights come from "Világ generálása").
+func _rebuild_preview(dirty_rids: Array, dirty_nids: Array) -> void:
+	if _preview == null:
+		return
+	var full := dirty_rids.is_empty() and dirty_nids.is_empty()
+	var roads: Array = m["roads"]
+	var node_y := {}
+	var node_list := []
+	for n in m["nodes"]:
+		var nid := int(n["id"])
+		var y := maxf(height(n["x"], n["z"]), 0.0) + 0.6
+		node_y[nid] = y
+		node_list.append({"id": nid, "pos": Vector3(n["x"], y, n["z"]), "r": float(_radii.get(nid, 10.0))})
+	var proads := []
+	for ri in roads.size():
+		var r: Dictionary = roads[ri]
+		var s2: PackedVector2Array = _splines[ri]
+		var s3 := PackedVector3Array()
+		s3.resize(s2.size())
+		var ends := []
+		for end in 2:
+			var nid := int(r["a"]) if end == 0 else int(r["b"])
+			if nid >= 0 and node_y.has(nid):
+				ends.append([RoadNet.node_pos(m, nid), float(_radii.get(nid, 10.0)), float(node_y[nid])])
+		for i in s2.size():
+			var y := maxf(height(s2[i].x, s2[i].y), 0.0) + 0.6
+			for e in ends:
+				var w := 1.0 - clampf((s2[i].distance_to(e[0]) - float(e[1])) / 20.0, 0.0, 1.0)
+				y = lerpf(y, float(e[2]), w * w * (3.0 - 2.0 * w))
+			s3[i] = Vector3(s2[i].x, y, s2[i].y)
+		var t: Dictionary = RoadNet.TYPES.get(r["type"], RoadNet.TYPES["parti"])
+		proads.append({"s": s3, "width": t["width"], "mode": t["mode"], "type": r["type"], "a": r["a"], "b": r["b"]})
+	var nodes := RoadMesh.node_table(proads, node_list)
+	var keep := {}
+	for ri in roads.size():
+		var rid := int(roads[ri]["id"])
+		keep[rid] = true
+		if not full and not dirty_rids.has(rid) and _road_meshes.has(rid):
+			continue
+		if _road_meshes.has(rid):
+			(_road_meshes[rid] as Node).queue_free()
+			_road_meshes.erase(rid)
+		var pr: Dictionary = proads[ri]
+		var rg := RoadMesh.road_range(pr, nodes, -2.5)
+		if rg.y - rg.x < 1:
+			continue
+		var s: PackedVector3Array = pr["s"]
+		var mi := RoadMesh.ribbon_mesh(s.slice(rg.x, rg.y + 1), pr["width"], pr["mode"], 0.03)
+		_preview.add_child(mi)
+		_road_meshes[rid] = mi
+	for rid in _road_meshes.keys():
+		if not keep.has(rid):
+			(_road_meshes[rid] as Node).queue_free()
+			_road_meshes.erase(rid)
+	for nid in _junction_meshes.keys():
+		if full or dirty_nids.has(nid) or not nodes.has(nid):
+			(_junction_meshes[nid] as Node).queue_free()
+			_junction_meshes.erase(nid)
+	for nid in nodes:
+		if _junction_meshes.has(nid) or not nodes[nid]["real"]:
+			continue
+		var nd: Dictionary = nodes[nid]
+		var mi := RoadMesh.junction_mesh(nd["pos"], RoadMesh.junction_poly(nd, proads), 0.06)
+		if mi != null:
+			_preview.add_child(mi)
+			_junction_meshes[nid] = mi
+
+
+## Roads and junctions touched when a node or a road changes shape: [road ids, node ids].
+func _dirty_for_node(nid: int) -> Array:
+	var rids := []
+	var nids := [nid]
+	for arm in RoadNet.arms_of(m, nid):
+		var r: Dictionary = m["roads"][arm[0]]
+		rids.append(int(r["id"]))
+		for k in ["a", "b"]:
+			if int(r[k]) >= 0 and not nids.has(int(r[k])):
+				nids.append(int(r[k]))
+	return [rids, nids]
+
+
+func _dirty_for_road(rid: int) -> Array:
+	var r := _road(rid)
+	var nids := []
+	for k in ["a", "b"]:
+		if not r.is_empty() and int(r[k]) >= 0:
+			nids.append(int(r[k]))
+	var rids := [rid]
+	for nid in nids:
+		for arm in RoadNet.arms_of(m, nid):
+			var o: int = int(m["roads"][arm[0]]["id"])
+			if not rids.has(o):
+				rids.append(o)
+	return [rids, nids]
+
+
+# ---------------------------------------------------------------------------
+# Overlay: type lines, handles, junction circles, hover and snap highlights
+
 func _handle_size() -> float:
-	return clampf(_cam_pos.y * 0.012, 3.0, 40.0)
+	if _cam == null:
+		return 6.0
+	var d := _cam.global_position.y if _cam.projection == Camera3D.PROJECTION_PERSPECTIVE else _cam.size * 0.5
+	return clampf(d * 0.012, 2.0, 40.0)
+
+
+func _y(p: Vector2) -> float:
+	return maxf(height(p.x, p.y), 0.0) + 2.0
+
+
+## Handle position of a road end attached to a junction (just outside its circle).
+func _arm_handle(ri: int, end: int) -> Vector2:
+	var r: Dictionary = m["roads"][ri]
+	var nid := int(r["a"]) if end == 0 else int(r["b"])
+	var np := RoadNet.node_pos(m, nid)
+	var rr: float = _radii.get(nid, 10.0)
+	var s: PackedVector2Array = _splines[ri]
+	var n := s.size()
+	for k in n:
+		var i := k if end == 0 else n - 1 - k
+		if s[i].distance_to(np) >= rr + 4.0:
+			return s[i]
+	return s[n - 1 if end == 0 else 0]
 
 
 func _redraw() -> void:
@@ -206,44 +373,74 @@ func _redraw() -> void:
 	_overlay_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _overlay_mat)
 	var roads: Array = m["roads"]
 	var hs := _handle_size()
+	var sel_rid := int(selection.get("rid", -1))
 	for ri in roads.size():
 		var r: Dictionary = roads[ri]
-		var sel: bool = selection.get("kind", "") in ["road", "point"] and int(selection.get("road", -1)) == ri
 		var col: Color = ROAD_COLORS.get(r["type"], Color.WHITE)
-		if sel:
+		if int(r["id"]) == sel_rid:
 			col = Color(1, 1, 1)
-		col.a = 0.85
-		_ribbon(_splines[ri], RoadNet.half_width(r), col)
-	for ri in roads.size():
-		var pts: Array = roads[ri]["pts"]
-		for k in pts.size():
-			if (k == 0 and int(roads[ri]["a"]) >= 0) or (k == pts.size() - 1 and int(roads[ri]["b"]) >= 0):
-				continue
-			var sel: bool = selection.get("kind", "") == "point" and int(selection.get("road", -1)) == ri and int(selection.get("i", -1)) == k
-			_square(pts[k], hs * 0.5, Color(1, 0.2, 0.2) if sel else Color(1, 1, 1, 0.95))
+		col.a = 0.9 if int(r["id"]) == sel_rid else 0.55
+		_ribbon(_splines[ri], maxf(hs * 0.12, 0.6), col)
 	for n in m["nodes"]:
-		var p := Vector2(n["x"], n["z"])
-		var sel: bool = selection.get("kind", "") == "node" and int(selection.get("id", -1)) == int(n["id"])
-		var col := Color(1, 0.2, 0.2) if sel else Color(0.3, 1.0, 0.4)
-		_ring(p, float(_radii.get(int(n["id"]), 10.0)), maxf(hs * 0.18, 1.0), Color(1, 1, 1, 0.9))
-		_square(p, hs * 0.7, col)
+		var nid := int(n["id"])
+		_ring(Vector2(n["x"], n["z"]), float(_radii.get(nid, 10.0)), maxf(hs * 0.12, 0.6), Color(1, 1, 1, 0.7))
+	for ri in roads.size():
+		var r: Dictionary = roads[ri]
+		for end in 2:
+			if int(r["a"] if end == 0 else r["b"]) < 0:
+				continue
+			var h := {"kind": "arm", "rid": int(r["id"]), "end": end}
+			var c: Color = ROAD_COLORS.get(r["type"], Color.WHITE)
+			_diamond(_arm_handle(ri, end), hs * 0.55, _handle_color(h, c))
+	for ri in roads.size():
+		var r: Dictionary = roads[ri]
+		var pts: Array = r["pts"]
+		for k in pts.size():
+			var is_end := k == 0 or k == pts.size() - 1
+			if (k == 0 and int(r["a"]) >= 0) or (k == pts.size() - 1 and int(r["b"]) >= 0):
+				continue
+			var h := {"kind": "point", "rid": int(r["id"]), "i": k}
+			_square(pts[k], hs * (0.7 if is_end else 0.45), _handle_color(h, Color(1, 0.85, 0.2) if is_end else Color(1, 1, 1, 0.95)))
+	for n in m["nodes"]:
+		var h := {"kind": "node", "id": int(n["id"])}
+		_square(Vector2(n["x"], n["z"]), hs * 0.75, _handle_color(h, Color(0.3, 1.0, 0.4)))
+	if not _snap.is_empty():
+		var sp: Vector2 = _snap["pos"]
+		_ring(sp, hs * 1.6, maxf(hs * 0.25, 1.0), Color(1, 0.3, 0.9))
 	if not _drawing.is_empty():
 		var pts: Array = _drawing.duplicate()
 		if _mouse_world != Vector3.INF:
-			pts.append(Vector2(_mouse_world.x, _mouse_world.z))
+			pts.append(_snap["pos"] if not _snap.is_empty() else Vector2(_mouse_world.x, _mouse_world.z))
 		if pts.size() >= 2:
 			var c := ROAD_COLORS.get(road_type, Color.WHITE) as Color
 			c.a = 0.6
-			_ribbon(RoadNet.catmull(pts, false, 4.0), float(RoadNet.TYPES[road_type]["width"]) * 0.5, c)
+			_ribbon(RoadNet.catmull(pts, false, 3.0), float(RoadNet.TYPES[road_type]["width"]) * 0.5, c)
 		for p in _drawing:
 			_square(p, hs * 0.5, Color(1, 0.9, 0.2))
-	if tool in ["raise", "lower", "flatten", "smooth", "land", "sea"] and _mouse_world != Vector3.INF:
+	if tool in BRUSHES and _mouse_world != Vector3.INF:
 		_ring(Vector2(_mouse_world.x, _mouse_world.z), brush_radius, maxf(hs * 0.15, 1.0), Color(1, 1, 1, 0.8))
 	_overlay_mesh.surface_end()
 
 
-func _y(p: Vector2) -> float:
-	return maxf(height(p.x, p.y), 0.0) + 2.0
+func _same_handle(a: Dictionary, b: Dictionary) -> bool:
+	if a.is_empty() or b.is_empty() or a.get("kind") != b.get("kind"):
+		return false
+	match a["kind"]:
+		"node":
+			return a["id"] == b["id"]
+		"arm":
+			return a["rid"] == b["rid"] and a["end"] == b["end"]
+		"point":
+			return a["rid"] == b["rid"] and a["i"] == b["i"]
+	return false
+
+
+func _handle_color(h: Dictionary, base: Color) -> Color:
+	if _same_handle(h, selection):
+		return Color(1, 0.2, 0.2)
+	if _same_handle(h, _hover):
+		return Color(1, 0.55, 0.1)
+	return base
 
 
 func _ribbon(s: PackedVector2Array, hw: float, col: Color) -> void:
@@ -274,14 +471,23 @@ func _square(p: Vector2, r: float, col: Color) -> void:
 		_overlay_mesh.surface_add_vertex(v)
 
 
+func _diamond(p: Vector2, r: float, col: Color) -> void:
+	_overlay_mesh.surface_set_color(col)
+	var y := _y(p) + 0.5
+	var a := Vector3(p.x - r, y, p.y)
+	var b := Vector3(p.x, y, p.y - r)
+	var c := Vector3(p.x + r, y, p.y)
+	var d := Vector3(p.x, y, p.y + r)
+	for v in [a, b, c, a, c, d]:
+		_overlay_mesh.surface_add_vertex(v)
+
+
 func _ring(p: Vector2, r: float, w: float, col: Color) -> void:
 	_overlay_mesh.surface_set_color(col)
 	var seg := 40
 	for k in seg:
-		var a0 := TAU * k / seg
-		var a1 := TAU * (k + 1) / seg
-		var o0 := Vector2(cos(a0), sin(a0))
-		var o1 := Vector2(cos(a1), sin(a1))
+		var o0 := Vector2(cos(TAU * k / seg), sin(TAU * k / seg))
+		var o1 := Vector2(cos(TAU * (k + 1) / seg), sin(TAU * (k + 1) / seg))
 		var p0 := p + o0 * (r - w)
 		var p1 := p + o0 * (r + w)
 		var q0 := p + o1 * (r - w)
@@ -301,12 +507,11 @@ func ground_hit(cam: Camera3D, screen: Vector2) -> Vector3:
 	var o := cam.project_ray_origin(screen)
 	var d := cam.project_ray_normal(screen)
 	var t := 0.0
-	for k in 2000:
+	for k in 2500:
 		t += 8.0 if k > 0 else 0.0
 		var p := o + d * t
-		var hy := maxf(height(p.x, p.z), 0.0)
-		if p.y <= hy:
-			var lo := t - 8.0
+		if p.y <= maxf(height(p.x, p.z), 0.0):
+			var lo := maxf(t - 8.0, 0.0)
 			var hi := t
 			for _j in 12:
 				var mid := (lo + hi) * 0.5
@@ -330,42 +535,85 @@ func _screen(cam: Camera3D, p: Vector2) -> Vector2:
 	return cam.unproject_position(v)
 
 
-## Handle under the mouse: node or control point.
+## Handle under the mouse: junction, road end at a junction, or control point.
 func _pick_handle(cam: Camera3D, screen: Vector2) -> Dictionary:
 	var best := {}
 	var bd := PICK_PX
 	for n in m["nodes"]:
-		var sp := _screen(cam, Vector2(n["x"], n["z"]))
-		var d := sp.distance_to(screen)
+		var d := _screen(cam, Vector2(n["x"], n["z"])).distance_to(screen)
 		if d < bd:
 			bd = d
 			best = {"kind": "node", "id": int(n["id"])}
-	if not best.is_empty():
-		return best
 	var roads: Array = m["roads"]
 	for ri in roads.size():
-		var pts: Array = roads[ri]["pts"]
+		var r: Dictionary = roads[ri]
+		for end in 2:
+			if int(r["a"] if end == 0 else r["b"]) < 0:
+				continue
+			var d := _screen(cam, _arm_handle(ri, end)).distance_to(screen)
+			if d < bd:
+				bd = d
+				best = {"kind": "arm", "rid": int(r["id"]), "end": end}
+		var pts: Array = r["pts"]
 		for k in pts.size():
-			if (k == 0 and int(roads[ri]["a"]) >= 0) or (k == pts.size() - 1 and int(roads[ri]["b"]) >= 0):
+			if (k == 0 and int(r["a"]) >= 0) or (k == pts.size() - 1 and int(r["b"]) >= 0):
 				continue
 			var d := _screen(cam, pts[k]).distance_to(screen)
 			if d < bd:
 				bd = d
-				best = {"kind": "point", "road": ri, "i": k}
+				best = {"kind": "point", "rid": int(r["id"]), "i": k}
 	return best
 
 
-func _pick_road(cam: Camera3D, screen: Vector2) -> int:
+## Road under the mouse: [road index or -1, nearest curve point].
+func _pick_road(cam: Camera3D, screen: Vector2, exclude_rid: int = -1) -> Array:
 	var best := -1
-	var bd := 12.0
+	var bd := 14.0
+	var bp := Vector2.ZERO
 	for ri in _splines.size():
+		if int(m["roads"][ri]["id"]) == exclude_rid:
+			continue
 		var s: PackedVector2Array = _splines[ri]
-		for i in range(0, s.size(), 2):
+		for i in s.size():
 			var d := _screen(cam, s[i]).distance_to(screen)
 			if d < bd:
 				bd = d
 				best = ri
-	return best
+				bp = s[i]
+	return [best, bp]
+
+
+## What a road end dragged to this screen point would join (not road exclude_rid):
+## {kind: node|end|road, pos, ...} or {}.
+func _snap_at(cam: Camera3D, screen: Vector2, exclude_rid: int) -> Dictionary:
+	var best := {}
+	var bd := SNAP_PX
+	for n in m["nodes"]:
+		var p := Vector2(n["x"], n["z"])
+		var d := _screen(cam, p).distance_to(screen)
+		if d < bd:
+			bd = d
+			best = {"kind": "node", "id": int(n["id"]), "pos": p}
+	var roads: Array = m["roads"]
+	for ri in roads.size():
+		var r: Dictionary = roads[ri]
+		if int(r["id"]) == exclude_rid:
+			continue
+		var pts: Array = r["pts"]
+		for end in 2:
+			if int(r["a"] if end == 0 else r["b"]) >= 0:
+				continue
+			var p: Vector2 = pts[0] if end == 0 else pts[pts.size() - 1]
+			var d := _screen(cam, p).distance_to(screen)
+			if d < bd:
+				bd = d
+				best = {"kind": "end", "rid": int(r["id"]), "end": end, "pos": p}
+	if not best.is_empty():
+		return best
+	var pr := _pick_road(cam, screen, exclude_rid)
+	if pr[0] >= 0:
+		return {"kind": "road", "rid": int(m["roads"][pr[0]]["id"]), "pos": pr[1]}
+	return {}
 
 
 # ---------------------------------------------------------------------------
@@ -374,20 +622,14 @@ func _pick_road(cam: Camera3D, screen: Vector2) -> int:
 func handle_input(cam: Camera3D, event: InputEvent) -> bool:
 	if m.is_empty():
 		return false
-	_cam_pos = cam.global_position
+	_cam = cam
 	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		_mouse_world = ground_hit(cam, mm.position)
-		if _dragging and tool == "select" and not selection.is_empty() and _mouse_world != Vector3.INF:
-			_move_selection(Vector2(_mouse_world.x, _mouse_world.z))
-			_drag_moved = true
+		if _dragging:
+			_drag_motion(cam, mm.position)
 			return true
-		if _dragging and _is_brush() and _mouse_world != Vector3.INF:
-			if _brush_last == Vector3.INF or Vector2(_mouse_world.x, _mouse_world.z).distance_to(Vector2(_brush_last.x, _brush_last.z)) > brush_radius * 0.2:
-				_apply_brush(_mouse_world)
-			return true
-		if tool != "select":
-			_redraw()
+		_update_hover(cam, mm.position)
 		return false
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -395,39 +637,28 @@ func handle_input(cam: Camera3D, event: InputEvent) -> bool:
 			return false
 		if mb.pressed:
 			var hit := ground_hit(cam, mb.position)
+			_mouse_world = hit
 			if tool == "select":
-				return _select_press(cam, mb, hit)
-			if tool == "draw":
+				_select_press(cam, mb, hit)
+			elif tool == "draw":
 				if hit != Vector3.INF:
-					_draw_click(Vector2(hit.x, hit.z))
-				return true
-			if _is_brush():
-				if hit == Vector3.INF:
-					return true
+					_draw_click(cam, mb.position, Vector2(hit.x, hit.z))
+			elif tool in BRUSHES and hit != Vector3.INF:
 				_push_undo()
 				_flatten_h = height(hit.x, hit.z)
 				_dragging = true
 				_brush_last = Vector3.INF
 				_apply_brush(hit)
-				return true
-		else:
-			if _dragging:
-				_dragging = false
-				if tool == "select" and _drag_moved:
-					_refresh_roads()
-					_set_dirty("Áthelyezve.")
-				elif _is_brush():
-					_refresh_roads()
-				return true
-		return false
+			return true
+		if _dragging:
+			_drag_release()
+		return true
 	if event is InputEventKey:
 		var k := event as InputEventKey
 		if not k.pressed or k.echo:
 			return false
 		if k.keycode == KEY_ESCAPE and not _drawing.is_empty():
-			_drawing.clear()
-			_redraw()
-			changed.emit("Rajzolás megszakítva.")
+			cancel_drawing()
 			return true
 		if (k.keycode == KEY_ENTER or k.keycode == KEY_KP_ENTER) and not _drawing.is_empty():
 			finish_drawing()
@@ -444,56 +675,145 @@ func handle_input(cam: Camera3D, event: InputEvent) -> bool:
 	return false
 
 
-func _is_brush() -> bool:
-	return tool in ["raise", "lower", "flatten", "smooth", "land", "sea"]
+func _update_hover(cam: Camera3D, screen: Vector2) -> void:
+	var h := {}
+	if tool == "select":
+		h = _pick_handle(cam, screen)
+	var snap := {}
+	if tool == "draw":
+		snap = _snap_at(cam, screen, -1)
+	var changed_h := not _same_handle(h, _hover) or snap.get("pos", Vector2.INF) != _snap.get("pos", Vector2.INF)
+	_hover = h
+	_snap = snap
+	if changed_h or tool == "draw" or tool in BRUSHES:
+		_redraw()
+	var txt := ""
+	if _mouse_world != Vector3.INF:
+		txt = "x %.0f  z %.0f  magasság %.0f m" % [_mouse_world.x, _mouse_world.z, height(_mouse_world.x, _mouse_world.z)]
+	match h.get("kind", ""):
+		"node":
+			txt += "  ·  kereszteződés (húzd: mozgatás)"
+		"arm":
+			txt += "  ·  útvég a kereszteződésben (húzd ki: leválasztás, vagy át egy másik útra)"
+		"point":
+			var r := _road(int(h["rid"]))
+			var n: int = (r["pts"] as Array).size()
+			var i := int(h["i"])
+			txt += "  ·  %s" % ("szabad útvég (húzd egy másik útra: összeolvad)" if (i == 0 or i == n - 1) else "töréspont (húzd: mozgatás)")
+	if not snap.is_empty():
+		txt += "  ·  csatlakozik: %s" % {"node": "kereszteződéshez", "end": "útvéghez", "road": "úthoz"}[snap["kind"]]
+	hover.emit(txt)
 
 
-func _select_press(cam: Camera3D, mb: InputEventMouseButton, hit: Vector3) -> bool:
+func _select_press(cam: Camera3D, mb: InputEventMouseButton, hit: Vector3) -> void:
 	if mb.double_click:
-		var rd := _pick_road(cam, mb.position)
-		if rd >= 0 and hit != Vector3.INF:
+		var pr := _pick_road(cam, mb.position)
+		if pr[0] >= 0 and hit != Vector3.INF:
 			_push_undo()
-			var near := RoadNet.nearest_on_road(m, rd, Vector2(hit.x, hit.z))
-			var pts: Array = m["roads"][rd]["pts"]
+			var near := RoadNet.nearest_on_road(m, pr[0], Vector2(hit.x, hit.z))
+			var pts: Array = m["roads"][pr[0]]["pts"]
 			pts.insert(int(near[2]) + 1, near[1])
-			selection = {"kind": "point", "road": rd, "i": int(near[2]) + 1}
-			_refresh_roads()
+			selection = {"kind": "point", "rid": int(m["roads"][pr[0]]["id"]), "i": int(near[2]) + 1}
+			_refresh()
 			_set_dirty("Új töréspont.")
-			return true
+			return
 	var h := _pick_handle(cam, mb.position)
 	if not h.is_empty():
-		selection = h
 		_push_undo()
+		_detached = h["kind"] == "arm"
+		if _detached:
+			h = _detach(int(h["rid"]), int(h["end"]))
+			_refresh()
+		selection = h
 		_dragging = true
 		_drag_moved = false
 		_redraw()
 		changed.emit(_selection_text())
-		return true
-	var ri := _pick_road(cam, mb.position)
-	if ri >= 0:
-		selection = {"kind": "road", "road": ri}
-		_redraw()
-		changed.emit(_selection_text())
-		return true
-	if not selection.is_empty():
+		return
+	var pr := _pick_road(cam, mb.position)
+	if pr[0] >= 0:
+		selection = {"kind": "road", "rid": int(m["roads"][pr[0]]["id"])}
+	else:
 		selection = {}
-		_redraw()
-		changed.emit("")
-		return true
-	return false
+	_redraw()
+	changed.emit(_selection_text())
 
 
-func _move_selection(p: Vector2) -> void:
-	if selection.get("kind", "") == "node":
-		var i := RoadNet.node_index(m, int(selection["id"]))
-		if i >= 0:
+func _is_free_end(sel: Dictionary) -> bool:
+	if sel.get("kind", "") != "point":
+		return false
+	var r := _road(int(sel["rid"]))
+	if r.is_empty():
+		return false
+	var i := int(sel["i"])
+	var n: int = (r["pts"] as Array).size()
+	return (i == 0 and int(r["a"]) < 0) or (i == n - 1 and int(r["b"]) < 0)
+
+
+func _drag_motion(cam: Camera3D, screen: Vector2) -> void:
+	if tool in BRUSHES:
+		if _mouse_world != Vector3.INF and (_brush_last == Vector3.INF or Vector2(_mouse_world.x, _mouse_world.z).distance_to(Vector2(_brush_last.x, _brush_last.z)) > brush_radius * 0.2):
+			_apply_brush(_mouse_world)
+		return
+	if selection.is_empty() or _mouse_world == Vector3.INF:
+		return
+	var p := Vector2(_mouse_world.x, _mouse_world.z)
+	_drag_moved = true
+	match selection["kind"]:
+		"node":
+			var nid := int(selection["id"])
+			var i := RoadNet.node_index(m, nid)
 			m["nodes"][i]["x"] = p.x
 			m["nodes"][i]["z"] = p.y
 			RoadNet.snap_ends(m)
-	elif selection.get("kind", "") == "point":
-		var pts: Array = m["roads"][int(selection["road"])]["pts"]
-		pts[int(selection["i"])] = p
-	_refresh_roads()
+			var dset := _dirty_for_node(nid)
+			_refresh(dset[0], dset[1])
+		"point":
+			var rid := int(selection["rid"])
+			_snap = {}
+			if _is_free_end(selection):
+				_snap = _snap_at(cam, screen, rid)
+				if not _snap.is_empty():
+					p = _snap["pos"]
+			var pts: Array = _road(rid)["pts"]
+			pts[int(selection["i"])] = p
+			var dset := _dirty_for_road(rid)
+			_refresh(dset[0], dset[1])
+
+
+func _drag_release() -> void:
+	_dragging = false
+	if tool in BRUSHES:
+		_refresh()
+		return
+	if not _drag_moved:
+		_snap = {}
+		if _detached:
+			# just a click on a road end at a junction: nothing changes
+			var snap: Dictionary = _undo.pop_back()
+			_restore(snap)
+			dirty = false
+		_detached = false
+		_redraw()
+		return
+	_detached = false
+	if _is_free_end(selection) and not _snap.is_empty():
+		var rid := int(selection["rid"])
+		var r := _road(rid)
+		var end := 0 if int(selection["i"]) == 0 else 1
+		var what := _attach_end(r, end, _snap)
+		_snap = {}
+		_heal_all()
+		selection = {"kind": "road", "rid": rid} if _ri(rid) >= 0 else {}
+		_refresh()
+		_set_dirty(what)
+		return
+	_snap = {}
+	_heal_all()
+	if selection.has("rid") and _ri(int(selection["rid"])) < 0:
+		selection = {}
+	_refresh()
+	_set_dirty("Áthelyezve.")
 
 
 func _selection_text() -> String:
@@ -501,42 +821,168 @@ func _selection_text() -> String:
 		"node":
 			var id := int(selection["id"])
 			var i := RoadNet.node_index(m, id)
-			var set_r: float = m["nodes"][i]["r"] if i >= 0 else 0.0
+			if i < 0:
+				return ""
+			var set_r: float = m["nodes"][i]["r"]
 			return "Kereszteződés #%d – %d út, sugár %.0f m%s" % [id, RoadNet.arms_of(m, id).size(), float(_radii.get(id, 0.0)), "" if set_r > 0.0 else " (automatikus)"]
 		"point":
-			var r: Dictionary = m["roads"][int(selection["road"])]
-			return "Töréspont – %s (%s)" % [r["name"], RoadNet.TYPES[r["type"]]["label"]]
+			var r := _road(int(selection["rid"]))
+			if r.is_empty():
+				return ""
+			return "%s – %s (%s)" % ["Szabad útvég" if _is_free_end(selection) else "Töréspont", r["name"], RoadNet.TYPES[r["type"]]["label"]]
 		"road":
-			var r: Dictionary = m["roads"][int(selection["road"])]
+			var r := _road(int(selection["rid"]))
+			if r.is_empty():
+				return ""
 			return "Út: %s (%s), %d töréspont" % [r["name"], RoadNet.TYPES[r["type"]]["label"], (r["pts"] as Array).size()]
 	return ""
 
 
 # ---------------------------------------------------------------------------
+# Joining and separating roads
+
+## Detaches a road end from its junction; returns the selection for dragging that end.
+func _detach(rid: int, end: int) -> Dictionary:
+	var r := _road(rid)
+	var key := "a" if end == 0 else "b"
+	var nid := int(r[key])
+	r[key] = -1
+	_heal(nid)
+	var n: int = (r["pts"] as Array).size()
+	return {"kind": "point", "rid": rid, "i": 0 if end == 0 else n - 1}
+
+
+## Joins road end `end` of r to a snap target. Returns a status text.
+func _attach_end(r: Dictionary, end: int, target: Dictionary) -> String:
+	var key := "a" if end == 0 else "b"
+	match target["kind"]:
+		"node":
+			r[key] = int(target["id"])
+			RoadNet.snap_ends(m)
+			return "Útvég a kereszteződéshez csatlakoztatva."
+		"road":
+			var nid := RoadNet.split_road(m, _ri(int(target["rid"])), target["pos"])
+			r[key] = nid
+			RoadNet.snap_ends(m)
+			return "Kereszteződés létrehozva, az utak összeolvadtak."
+		"end":
+			var o := _road(int(target["rid"]))
+			var oend := int(target["end"])
+			if o["type"] == r["type"]:
+				_merge_roads(r, end, o, oend)
+				return "A két útvég egy úttá olvadt össze."
+			var nid := RoadNet.next_id(m["nodes"])
+			var p: Vector2 = target["pos"]
+			m["nodes"].append({"id": nid, "x": p.x, "z": p.y, "r": 0.0})
+			r[key] = nid
+			o["a" if oend == 0 else "b"] = nid
+			RoadNet.snap_ends(m)
+			return "Két különböző útfajta: kereszteződés jött létre."
+	return ""
+
+
+## r's end `end` continues into o's end `oend`: o is appended to r and removed.
+func _merge_roads(r: Dictionary, end: int, o: Dictionary, oend: int) -> void:
+	var p1: Array = (r["pts"] as Array).duplicate()
+	var p2: Array = (o["pts"] as Array).duplicate()
+	var keep_a := int(r["b"]) if end == 0 else int(r["a"])
+	var far_b := int(o["b"]) if oend == 0 else int(o["a"])
+	if end == 0:
+		p1.reverse()
+	if oend == 1:
+		p2.reverse()
+	var pts: Array[Vector2] = []
+	for p in p1:
+		pts.append(p)
+	var start := 0
+	if (p2[0] as Vector2).distance_to(pts[pts.size() - 1]) < 25.0:
+		start = 1
+		pts[pts.size() - 1] = ((p2[0] as Vector2) + pts[pts.size() - 1]) * 0.5
+	for k in range(start, p2.size()):
+		pts.append(p2[k])
+	r["pts"] = pts
+	r["a"] = keep_a
+	r["b"] = far_b
+	m["roads"].remove_at(_ri(int(o["id"])))
+	RoadNet.snap_ends(m)
+
+
+## Tidies a junction after a change: no roads → removed; one road → its end becomes
+## free; two roads of the same type running straight through → one road again.
+func _heal(nid: int) -> void:
+	if nid < 0 or RoadNet.node_index(m, nid) < 0:
+		return
+	var arms := RoadNet.arms_of(m, nid)
+	if arms.size() == 0:
+		m["nodes"].remove_at(RoadNet.node_index(m, nid))
+	elif arms.size() == 1:
+		var r: Dictionary = m["roads"][arms[0][0]]
+		r["a" if arms[0][1] == 0 else "b"] = -1
+		m["nodes"].remove_at(RoadNet.node_index(m, nid))
+	elif arms.size() == 2:
+		if arms[0][0] == arms[1][0]:
+			return
+		var r1: Dictionary = m["roads"][arms[0][0]]
+		var r2: Dictionary = m["roads"][arms[1][0]]
+		if r1["type"] != r2["type"]:
+			return
+		var c := RoadNet.node_pos(m, nid)
+		var p1: Array = r1["pts"]
+		var p2: Array = r2["pts"]
+		var i1: Vector2 = p1[1] if arms[0][1] == 0 else p1[p1.size() - 2]
+		var i2: Vector2 = p2[1] if arms[1][1] == 0 else p2[p2.size() - 2]
+		if (i1 - c).normalized().dot((i2 - c).normalized()) > -0.85:
+			return # an angle: stays a junction
+		r1["a" if arms[0][1] == 0 else "b"] = -1
+		r2["a" if arms[1][1] == 0 else "b"] = -1
+		m["nodes"].remove_at(RoadNet.node_index(m, nid))
+		_merge_roads(r1, arms[0][1], r2, arms[1][1])
+
+
+func _heal_all() -> void:
+	var ids := []
+	for n in m["nodes"]:
+		ids.append(int(n["id"]))
+	for nid in ids:
+		_heal(nid)
+
+
+# ---------------------------------------------------------------------------
 # Drawing roads
 
-func _draw_click(p: Vector2) -> void:
-	var target := RoadNet.snap_target(m, p)
+## A new junction at a snap target (for the start or end of a drawn road); returns its id.
+func _junction_at(target: Dictionary) -> int:
+	match target["kind"]:
+		"node":
+			return int(target["id"])
+		"road":
+			return RoadNet.split_road(m, _ri(int(target["rid"])), target["pos"])
+		"end":
+			var o := _road(int(target["rid"]))
+			var nid := RoadNet.next_id(m["nodes"])
+			var tp: Vector2 = target["pos"]
+			m["nodes"].append({"id": nid, "x": tp.x, "z": tp.y, "r": 0.0})
+			o["a" if int(target["end"]) == 0 else "b"] = nid
+			return nid
+	return -1
+
+
+func _draw_click(cam: Camera3D, screen: Vector2, p: Vector2) -> void:
+	var target := _snap_at(cam, screen, -1)
 	if _drawing.is_empty():
 		_push_undo()
-		_draw_start = target
-		if target.size() == 2 and target[0] == "node":
-			p = RoadNet.node_pos(m, int(target[1]))
-		elif target.size() == 2 and target[0] == "road":
-			var nid := RoadNet.split_road(m, int(target[1]), p)
+		_draw_start = []
+		if not target.is_empty():
+			var nid := _junction_at(target)
 			_draw_start = ["node", nid]
 			p = RoadNet.node_pos(m, nid)
-			_refresh_roads()
+			_refresh()
 		_drawing.append(p)
-		changed.emit("Kattints a következő pontokra. Enter vagy egy másik útra/kereszteződésre kattintás = kész, Esc = mégse.")
+		changed.emit("Kattints a következő pontokra. Egy másik útra, útvégre vagy kereszteződésre kattintva oda csatlakozik és kész. Enter = kész szabad véggel, Esc = mégse.")
 		_redraw()
 		return
-	if target.size() == 2 and _drawing.size() >= 1 and p.distance_to(_drawing[0]) > 30.0:
-		var end_id := -1
-		if target[0] == "node":
-			end_id = int(target[1])
-		else:
-			end_id = RoadNet.split_road(m, int(target[1]), p)
+	if not target.is_empty() and p.distance_to(_drawing[0]) > 25.0:
+		var end_id := _junction_at(target)
 		_drawing.append(RoadNet.node_pos(m, end_id))
 		_finish(end_id)
 		return
@@ -546,11 +992,18 @@ func _draw_click(p: Vector2) -> void:
 
 func finish_drawing() -> void:
 	if _drawing.size() < 2:
-		_drawing.clear()
-		_redraw()
+		cancel_drawing()
 		changed.emit("Egy úthoz legalább két pont kell.")
 		return
 	_finish(-1)
+
+
+func cancel_drawing() -> void:
+	_drawing.clear()
+	_draw_start = []
+	_heal_all()
+	_refresh()
+	changed.emit("Rajzolás megszakítva.")
 
 
 func _finish(end_id: int) -> void:
@@ -560,13 +1013,15 @@ func _finish(end_id: int) -> void:
 	var pts: Array[Vector2] = []
 	for p in _drawing:
 		pts.append(p)
-	var r := {"id": RoadNet.next_id(m["roads"]), "name": "%s_%d" % [road_type, RoadNet.next_id(m["roads"])], "type": road_type, "a": a, "b": end_id, "pts": pts}
+	var rid := RoadNet.next_id(m["roads"])
+	var r := {"id": rid, "name": "%s_%d" % [road_type, rid], "type": road_type, "a": a, "b": end_id, "pts": pts}
 	m["roads"].append(r)
 	RoadNet.snap_ends(m)
 	_drawing.clear()
 	_draw_start = []
-	selection = {"kind": "road", "road": m["roads"].size() - 1}
-	_refresh_roads()
+	_heal_all()
+	selection = {"kind": "road", "rid": rid} if _ri(rid) >= 0 else {}
+	_refresh()
 	_set_dirty("Új út: %s." % RoadNet.TYPES[road_type]["label"])
 
 
@@ -576,75 +1031,64 @@ func _finish(end_id: int) -> void:
 func delete_selected() -> void:
 	match selection.get("kind", ""):
 		"point":
-			var ri := int(selection["road"])
-			var pts: Array = m["roads"][ri]["pts"]
+			var r := _road(int(selection["rid"]))
+			var pts: Array = r["pts"]
 			if pts.size() <= 2:
 				changed.emit("Egy útnak legalább két pontja kell. Az egész utat az „Út törlése” gombbal törölheted.")
 				return
 			_push_undo()
 			pts.remove_at(int(selection["i"]))
-			selection = {"kind": "road", "road": ri}
-			_refresh_roads()
+			selection = {"kind": "road", "rid": int(r["id"])}
+			_refresh()
 			_set_dirty("Töréspont törölve.")
 		"road":
 			delete_road()
 		"node":
 			var id := int(selection["id"])
 			var arms := RoadNet.arms_of(m, id)
-			if arms.size() == 2:
-				_push_undo()
-				_merge_at(id, arms)
-				selection = {}
-				_refresh_roads()
-				_set_dirty("Kereszteződés megszüntetve, a két út összekötve.")
+			if arms.size() > 2:
+				changed.emit("Ebbe a kereszteződésbe %d út fut. Húzd ki vagy töröld a felesleges utat; ha már csak kettő marad, a kereszteződés törölhető." % arms.size())
+				return
+			_push_undo()
+			if arms.size() == 2 and arms[0][0] != arms[1][0] and m["roads"][arms[0][0]]["type"] == m["roads"][arms[1][0]]["type"]:
+				var r1: Dictionary = m["roads"][arms[0][0]]
+				var r2: Dictionary = m["roads"][arms[1][0]]
+				r1["a" if arms[0][1] == 0 else "b"] = -1
+				r2["a" if arms[1][1] == 0 else "b"] = -1
+				m["nodes"].remove_at(RoadNet.node_index(m, id))
+				_merge_roads(r1, arms[0][1], r2, arms[1][1])
 			else:
-				changed.emit("Ebbe a kereszteződésbe %d út fut. Előbb töröld a felesleges utat, és ha már csak kettő maradt, a kereszteződés törölhető." % arms.size())
-
-
-func _merge_at(id: int, arms: Array) -> void:
-	var r1: Dictionary = m["roads"][arms[0][0]]
-	var r2: Dictionary = m["roads"][arms[1][0]]
-	var p1: Array = r1["pts"].duplicate()
-	var p2: Array = r2["pts"].duplicate()
-	if arms[0][1] == 0:
-		p1.reverse()
-	if arms[1][1] == 1:
-		p2.reverse()
-	var a1 := int(r1["b"]) if arms[0][1] == 0 else int(r1["a"])
-	var b2 := int(r2["b"]) if arms[1][1] == 0 else int(r2["a"])
-	var pts: Array[Vector2] = []
-	for p in p1:
-		pts.append(p)
-	for k in range(1, p2.size()):
-		pts.append(p2[k])
-	r1["pts"] = pts
-	r1["a"] = a1
-	r1["b"] = b2
-	m["roads"].remove_at(arms[1][0])
-	var i := RoadNet.node_index(m, id)
-	if i >= 0:
-		m["nodes"].remove_at(i)
+				for arm in arms:
+					m["roads"][arm[0]]["a" if arm[1] == 0 else "b"] = -1
+				m["nodes"].remove_at(RoadNet.node_index(m, id))
+			selection = {}
+			_refresh()
+			_set_dirty("Kereszteződés megszüntetve.")
 
 
 func delete_road() -> void:
-	if not selection.has("road"):
+	if not selection.has("rid"):
+		return
+	var r := _road(int(selection["rid"]))
+	if r.is_empty():
 		return
 	_push_undo()
-	m["roads"].remove_at(int(selection["road"]))
-	RoadNet.prune_nodes(m)
+	var ends := [int(r["a"]), int(r["b"])]
+	m["roads"].remove_at(_ri(int(selection["rid"])))
+	for nid in ends:
+		_heal(nid)
 	selection = {}
-	_refresh_roads()
+	_refresh()
 	_set_dirty("Út törölve.")
 
 
 func set_road_type(t: String) -> void:
 	road_type = t
-	if selection.has("road"):
+	if selection.has("rid") and not _road(int(selection["rid"])).is_empty():
 		_push_undo()
-		m["roads"][int(selection["road"])]["type"] = t
-		_refresh_roads()
+		_road(int(selection["rid"]))["type"] = t
+		_refresh()
 		_set_dirty("Útfajta: %s." % RoadNet.TYPES[t]["label"])
-		changed.emit(_selection_text())
 
 
 func set_node_radius(r: float) -> void:
@@ -655,7 +1099,7 @@ func set_node_radius(r: float) -> void:
 		return
 	_push_undo()
 	m["nodes"][i]["r"] = r
-	_refresh_roads()
+	_refresh()
 	_set_dirty(_selection_text())
 
 
@@ -666,10 +1110,19 @@ func selected_node_radius() -> float:
 	return float(m["nodes"][i]["r"]) if i >= 0 else -1.0
 
 
+func selected_road_type() -> String:
+	if not selection.has("rid"):
+		return ""
+	var r := _road(int(selection["rid"]))
+	return "" if r.is_empty() else str(r["type"])
+
+
 func set_tool(t: String) -> void:
 	if t != "draw" and not _drawing.is_empty():
-		_drawing.clear()
+		cancel_drawing()
 	tool = t
+	_hover = {}
+	_snap = {}
 	_redraw()
 
 
@@ -682,10 +1135,8 @@ func _apply_brush(p: Vector3) -> void:
 	var nx: int = m["nx"]
 	var nz: int = m["nz"]
 	var st: float = m["step"]
-	var x0: float = m["x0"]
-	var z0: float = m["z0"]
-	var cx := (p.x - x0) / st
-	var cz := (p.z - z0) / st
+	var cx := (p.x - float(m["x0"])) / st
+	var cz := (p.z - float(m["z0"])) / st
 	var rc := brush_radius / st
 	var src := h.duplicate()
 	for iz in range(maxi(int(cz - rc) - 1, 0), mini(int(cz + rc) + 2, nz)):
@@ -704,14 +1155,10 @@ func _apply_brush(p: Vector3) -> void:
 					h[i] = lerpf(h[i], _flatten_h, minf(w * 1.5, 1.0))
 				"smooth":
 					var acc := 0.0
-					var cnt := 0
 					for dz in range(-1, 2):
 						for dx in range(-1, 2):
-							var jx := clampi(ix + dx, 0, nx - 1)
-							var jz := clampi(iz + dz, 0, nz - 1)
-							acc += src[jz * nx + jx]
-							cnt += 1
-					h[i] = lerpf(h[i], acc / cnt, minf(w * 1.5, 1.0))
+							acc += src[clampi(iz + dz, 0, nz - 1) * nx + clampi(ix + dx, 0, nx - 1)]
+					h[i] = lerpf(h[i], acc / 9.0, minf(w * 1.5, 1.0))
 				"land":
 					if h[i] < 4.0:
 						h[i] = lerpf(h[i], 4.0, minf(w * 2.0, 1.0))
@@ -733,14 +1180,16 @@ func _snapshot() -> Dictionary:
 
 
 func _restore(snap: Dictionary) -> void:
+	var terrain_changed: bool = snap["h"] != m["h"]
 	m["h"] = snap["h"]
 	m["nodes"] = snap["nodes"]
 	m["roads"] = snap["roads"]
 	selection = {}
 	_drawing.clear()
-	for mi in _chunks:
-		_build_chunk(mi)
-	_refresh_roads()
+	if terrain_changed:
+		for mi in _chunks:
+			_build_chunk(mi)
+	_refresh()
 	dirty = true
 
 
