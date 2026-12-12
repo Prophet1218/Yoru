@@ -55,7 +55,17 @@ func _initialize() -> void:
 	cam.look_at_from_position(Vector3(mid.x, 900, mid.y + 300), Vector3(mid.x, ed.height(mid.x, mid.y), mid.y))
 	cam.make_current()
 	var hit: Vector3 = ed.ground_hit(cam, Vector2(400, 300))
-	print("EDCHECK ground hit %s (aim %s)" % [hit, mid])
+	print("EDCHECK ground hit %s (aim %s) cam %s ray %s" % [hit, mid, cam.global_position, cam.project_ray_normal(Vector2(400, 300))])
+	# the same ray computed by hand (independent of the viewport)
+	var o := cam.global_position
+	var dirv := (Vector3(mid.x, ed.height(mid.x, mid.y), mid.y) - o).normalized()
+	var t := 0.0
+	while t < 5000.0:
+		var q := o + dirv * t
+		if q.y <= maxf(ed.height(q.x, q.z), 0.0):
+			break
+		t += 2.0
+	print("EDCHECK manual march hit %s" % (o + dirv * t))
 	# bake the edited map into a temp folder
 	DirAccess.make_dir_recursive_absolute("user://bake_test")
 	var res: Dictionary = Bake.bake(ed.m, "user://bake_test")
