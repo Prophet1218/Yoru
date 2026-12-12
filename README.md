@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.12.1
+# Yoru 夜 – 1.13.0
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -13,6 +13,12 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Újdonságok az 1.13.0-ban
+
+- **Teljesen sík sziget:** minden út és kereszteződés ugyanazon a szinten van; a part enyhén lejt a víz felé, a tenger mélyül. Nincs több lépcső, bevágás vagy meredekség-igazítás, és a szerkesztőben pontosan az látszik, ami a játékban lesz.
+- **Hidak helyett kereszteződések:** ahol két út keresztezi egymást (vagy egy út önmagát), ott magától kereszteződés jön létre – a mostani térképen a 6 korábbi híd helyén. A szerkesztőben rajzolás és húzás után is azonnal.
+- **Szerkesztő:** a Sziget fülön szárazföld és tenger festhető; a domborzat-ecsetek megszűntek.
 
 ## Javítások az 1.12.1-ben
 
@@ -181,7 +187,7 @@ települ a korábbira).
    - **Összehúzás:** egy út végét (sárga négyzet) húzd rá egy másik útra, kereszteződésre vagy útvégre: elengedéskor összeolvadnak. Kereszteződésből a színes rombuszt kihúzva leválik.
    - **Út rajzolása:** kattints pontonként. Ha egy meglévő útra vagy kereszteződésre kattintasz, oda csatlakozik (kereszteződés jön létre), és az út kész. Enter = kész szabad véggel, Esc = mégse. Az útfajtát (autópálya / hegyi / parti) a listából választod.
    - **Kijelölés / mozgatás:** húzd a töréspontokat (fehér) és a kereszteződéseket (zöld). Dupla klikk egy úton = új töréspont, Delete = törlés. Kijelölt kereszteződésnél a sugár állítható (0 = automatikus).
-   - **Domborzat:** emelés, süllyesztés, lapítás, simítás, szárazföld, tenger. Az ecset mérete és erőssége csúszkával állítható.
+   - **Sziget:** szárazföld és tenger festése; az ecset mérete és erőssége csúszkával állítható. A sziget sík, ahol két út keresztezi egymást, ott magától kereszteződés lesz.
    - **Visszavonás / Újra** (Ctrl+Z / Ctrl+Y a 3D nézetben).
 4. **Világ generálása:** elmenti a `world/map.json`-t, és legenerálja belőle a játék világát. A panelen látod, hogy minden kereszteződés szintben van-e. Utána F5.
 5. Commit és push a GitHub Desktoppal. A GitHub ugyanígy legenerálja a világot, és elkészíti az APK-t.

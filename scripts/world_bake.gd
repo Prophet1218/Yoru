@@ -49,7 +49,9 @@ static func bake(m_in: Dictionary, out_dir: String = "res://world") -> Dictionar
 			var ins := _inside(x, z)
 			inside[i] = 1 if ins else 0
 			var hv := _sample(gh, m["nx"], m["nz"], m["x0"], m["z0"], m["step"], x, z)
-			land[i] = 1 if (hv > 0.5 or (ins and z < SEA_Z)) else 0
+			# the city/loop zone and a band around it are always land (no channels at its edge)
+			var near_zone := zone_weight(x, z) < 0.3 and z < SEA_Z
+			land[i] = 1 if (hv > 0.5 or (ins and z < SEA_Z) or near_zone) else 0
 	var road_mask := PackedByteArray()
 	road_mask.resize(N)
 	for s: PackedVector2Array in splines:
