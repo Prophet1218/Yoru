@@ -14,15 +14,21 @@ func _initialize() -> void:
 	var roads0: int = m["roads"].size()
 	var nodes0: int = m["nodes"].size()
 	print("EDCHECK loaded roads=%d nodes=%d preview roads=%d junctions=%d" % [roads0, nodes0, ed._road_meshes.size(), ed._junction_meshes.size()])
-	var rid0: int = m["roads"][0]["id"]
-	var s: PackedVector2Array = RoadNet.road_spline(m, 0)
-	var mid := s[s.size() / 2]
-	var off := (s[s.size() / 2 + 5] - s[s.size() / 2 - 5]).normalized().orthogonal() * 160.0
+	# a test road of its own in an empty place, so the checks don't depend on the map
+	ed._push_undo()
+	var rid0: int = RoadNet.next_id(m["roads"])
+	m["roads"].append({"id": rid0, "name": "teszt", "type": "parti", "a": -1, "b": -1, "pts": [Vector2(3000, 0), Vector2(3300, 20), Vector2(3600, 0)]})
+	ed._refresh()
+	roads0 = m["roads"].size()
+	nodes0 = m["nodes"].size()
+	var mid := Vector2(3300, 20)
+	var off := Vector2(0, 160)
 	# 1. draw a mountain road ending on road 0 -> junction
 	ed.road_type = "hegyi"
 	ed._push_undo()
 	ed._drawing.assign([mid + off, mid + off * 0.5 + Vector2(20, 0)])
 	var nid: int = ed._junction_at({"kind": "road", "rid": rid0, "pos": mid})
+	print("EDCHECK split node %d" % nid)
 	ed._drawing.append(RoadNet.node_pos(m, nid))
 	ed._finish(nid)
 	m = ed.m
@@ -42,7 +48,7 @@ func _initialize() -> void:
 	print("EDCHECK attach to road: '%s' roads=%d nodes=%d" % [msg, m["roads"].size(), m["nodes"].size()])
 	# 4. two free road ends of the same type melt into one road
 	ed._push_undo()
-	var base := mid + off * 2.0
+	var base := mid + off * 3.0
 	var ra := {"id": RoadNet.next_id(m["roads"]), "name": "t1", "type": "parti", "a": -1, "b": -1, "pts": [base, base + Vector2(100, 0)]}
 	m["roads"].append(ra)
 	var rb := {"id": RoadNet.next_id(m["roads"]), "name": "t2", "type": "parti", "a": -1, "b": -1, "pts": [base + Vector2(110, 10), base + Vector2(220, 40)]}
@@ -60,10 +66,10 @@ func _initialize() -> void:
 	print("EDCHECK redo: roads=%d nodes=%d" % [ed.m["roads"].size(), ed.m["nodes"].size()])
 	# 6. land/sea brush
 	ed.set_tool("sea")
-	var h0: float = ed.land_value(mid.x + 300, mid.y + 300)
+	var h0: float = ed.land_value(600, -1200)
 	ed.brush_strength = 1.0
-	ed._apply_brush(Vector3(mid.x + 300, 0, mid.y + 300))
-	print("EDCHECK brush sea %.2f -> %.2f" % [h0, ed.land_value(mid.x + 300, mid.y + 300)])
+	ed._apply_brush(Vector3(600, 0, -1200))
+	print("EDCHECK brush sea %.2f -> %.2f" % [h0, ed.land_value(600, -1200)])
 	ed.undo()
 	# 6b. a road drawn across another road gets a junction at the crossing
 	var nodes_before: int = ed.m["nodes"].size()
