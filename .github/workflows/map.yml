@@ -18,6 +18,18 @@ jobs:
           mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$HOME/godot"
       - name: Import
         run: timeout 300 "$HOME/godot" --headless --path . --import || true
+      - name: Bake world from map.json
+        run: |
+          timeout 300 "$HOME/godot" --headless --path . --script res://tools/bake_world.gd 2>&1 | grep -v "^WARNING\|^     at:" | tee bake.log
+          grep -q "BAKE_RESULT ok=true" bake.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: world
+          path: |
+            world/terrain.bin
+            world/beach.bin
+            world/world.json
       - name: Dump
         run: timeout 120 "$HOME/godot" --headless --path . --script res://tools/dump_map.gd 2>&1 | grep -v "^WARNING\|^     at:"
       - name: Car check

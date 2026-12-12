@@ -1,6 +1,6 @@
 extends RefCounted
-## The island: heightmap and road layout generated offline by
-## tools/worldgen/gen.py (world/terrain.bin + world/world.json).
+## The island: heightmap and road layout baked from world/map.json by
+## scripts/world_bake.gd (world/terrain.bin + world/world.json).
 ## Builds the terrain as chunked meshes (so the camera only draws nearby
 ## chunks) and answers height queries for the car and object placement.
 
@@ -14,6 +14,8 @@ var nz := 0
 var heights := PackedFloat32Array()
 var beach := PackedByteArray()
 var roads: Array = []
+## Junctions from the map editor: {id, pos: Vector3, r}
+var nodes: Array = []
 var volcano := Vector4.ZERO # x, z, height, sigma
 
 
@@ -50,7 +52,10 @@ func load_world() -> bool:
 		roads.append({
 			"name": str(r["name"]), "mode": int(r["mode"]), "width": float(r["width"]),
 			"rails": str(r["rails"]), "lamps": str(r["lamps"]), "s": pts, "bridges": br,
+			"a": int(r.get("a", -1)), "b": int(r.get("b", -1)), "type": str(r.get("type", "")),
 		})
+	for n in info.get("nodes", []):
+		nodes.append({"id": int(n["id"]), "pos": Vector3(float(n["x"]), float(n["y"]), float(n["z"])), "r": float(n["r"])})
 	return true
 
 
