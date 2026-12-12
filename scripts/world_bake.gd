@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 ## Builds the playable island from world/map.json: terrain heightmap (world/terrain.bin),
 ## beach mask (world/beach.bin) and the road layout with heights (world/world.json).

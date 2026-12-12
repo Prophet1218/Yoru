@@ -1347,9 +1347,9 @@ static func _landmarks(c, rng: RandomNumberGenerator) -> void:
 	if Kenney.available("city-kit-roads", "construction-barrier"):
 		var done := 0
 		for r in t.roads:
-			if int(r["mode"]) != 0 or done >= 3:
-				continue
 			var s: PackedVector3Array = r["s"]
+			if int(r["mode"]) != 0 or done >= 3 or s.size() < 240:
+				continue
 			var hw: float = float(r["width"]) * 0.5
 			var i := s.size() / 3 + done * 40
 			var tg := tangent(s, i, false)

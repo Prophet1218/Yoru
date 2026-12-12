@@ -62,3 +62,7 @@ car_pos={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/yoru_map/plugin.cfg")

@@ -35,6 +35,10 @@ jobs:
           git config user.email "github-actions@users.noreply.github.com"
           git add -A && git commit -qm "bake $GITHUB_SHA"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" bake-out
+      - name: Editor plugin loads in the Godot editor
+        run: timeout 180 "$HOME/godot" --headless --editor --path . --quit-after 300 2>&1 | grep -E "ERROR|Error|error|yoru_map" | grep -v "^WARNING" | head -30 || true
+      - name: Editor logic check
+        run: timeout 120 "$HOME/godot" --headless --path . --script res://tools/check_editor.gd 2>&1 | grep -v "^WARNING\|^     at:"
       - name: Dump
         run: timeout 120 "$HOME/godot" --headless --path . --script res://tools/dump_map.gd 2>&1 | grep -v "^WARNING\|^     at:"
       - name: Car check

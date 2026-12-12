@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 ## The island map (world/map.json): terrain heights painted in the map editor, plus the
 ## road network as a graph. Junctions are nodes; every road runs between two nodes (or
