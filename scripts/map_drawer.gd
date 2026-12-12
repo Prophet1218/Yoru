@@ -74,7 +74,8 @@ func _draw() -> void:
 			var p1 := pts[k]
 			var p2 := pts[(k + 1) % pts.size()]
 			if absf((p1 - ctr).cross(p2 - ctr)) > 0.05:
-				draw_colored_polygon(PackedVector2Array([ctr, p1, p2]), Color(0.32, 0.32, 0.37))
+				var pc := Color(0.32, 0.32, 0.37)
+				draw_primitive(PackedVector2Array([ctr, p1, p2]), PackedColorArray([pc, pc, pc]), PackedVector2Array())
 	for r in rects:
 		var c: Vector2 = r[0]
 		var sz: Vector2 = r[1]
@@ -87,4 +88,7 @@ func _draw() -> void:
 			var lx: float = o.x * sz.x
 			var lz: float = o.y * sz.y
 			pts.append(to_map(c + Vector2(lx * cs + lz * sn, -lx * sn + lz * cs)))
-		draw_colored_polygon(pts, col)
+		# draw as two triangles: tiny rects would fail Godot's triangulation
+		if absf((pts[1] - pts[0]).cross(pts[3] - pts[0])) > 0.01:
+			draw_primitive(PackedVector2Array([pts[0], pts[1], pts[2]]), PackedColorArray([col, col, col]), PackedVector2Array())
+			draw_primitive(PackedVector2Array([pts[0], pts[2], pts[3]]), PackedColorArray([col, col, col]), PackedVector2Array())
