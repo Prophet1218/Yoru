@@ -39,8 +39,6 @@ jobs:
         run: timeout 180 "$HOME/godot" --headless --editor --path . --quit-after 300 2>&1 | grep -E "ERROR|Error|error|yoru_map|térképszerkesztő" | grep -v "^WARNING" | head -30 || true
       - name: Editor logic check
         run: timeout 120 "$HOME/godot" --headless --path . --script res://tools/check_editor.gd 2>&1 | grep -v "^WARNING\|^     at:"
-      - name: City graph
-        run: timeout 120 "$HOME/godot" --headless --path . --script res://tools/dump_city_graph.gd 2>&1 | grep "^CG " || true
       - name: Dump
         run: timeout 120 "$HOME/godot" --headless --path . --script res://tools/dump_map.gd 2>&1 | grep -v "^WARNING\|^     at:"
       - name: Car check

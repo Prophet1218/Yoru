@@ -286,10 +286,13 @@ static func junction_radius(m: Dictionary, id: int, splines: Array) -> float:
 	var dirs := []
 	var hw_max := 0.0
 	var all_city := true
+	var any_city := false
 	for arm in arms:
 		var r: Dictionary = m["roads"][arm[0]]
 		if r["type"] != "varosi":
 			all_city = false
+		else:
+			any_city = true
 		var hw := half_width(r)
 		hw_max = maxf(hw_max, hw)
 		dirs.append([end_dir(splines[arm[0]], arm[1]), hw])
@@ -307,7 +310,8 @@ static func junction_radius(m: Dictionary, id: int, splines: Array) -> float:
 		if ang > 0.05 and ang < PI - 0.2:
 			t = maxf(t, hw / tan(ang * 0.5) + 3.0)
 	# city street junctions stay compact (as in the old city grid)
-	return clampf(t, hw_max + 2.0, CITY_MAX_RADIUS if all_city else MAX_RADIUS)
+	var cap := CITY_MAX_RADIUS if all_city else (CITY_MAX_RADIUS + 8.0 if any_city else MAX_RADIUS)
+	return clampf(t, hw_max + 2.0, cap)
 
 
 # ---------------------------------------------------------------------------
