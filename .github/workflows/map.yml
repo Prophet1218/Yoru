@@ -3,6 +3,9 @@ name: Dump map
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   GODOT_VERSION: "4.5.1"
 
@@ -22,14 +25,16 @@ jobs:
         run: |
           timeout 300 "$HOME/godot" --headless --path . --script res://tools/bake_world.gd 2>&1 | grep -v "^WARNING\|^     at:" | tee bake.log
           grep -q "BAKE_RESULT ok=true" bake.log
-      - uses: actions/upload-artifact@v4
+      - name: Publish baked world to the bake-out branch (for inspection)
         if: always()
-        with:
-          name: world
-          path: |
-            world/terrain.bin
-            world/beach.bin
-            world/world.json
+        run: |
+          mkdir -p /tmp/out && cp world/terrain.bin world/beach.bin world/world.json bake.log /tmp/out/ || true
+          cd /tmp/out
+          git init -q -b bake-out
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A && git commit -qm "bake $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" bake-out
       - name: Dump
         run: timeout 120 "$HOME/godot" --headless --path . --script res://tools/dump_map.gd 2>&1 | grep -v "^WARNING\|^     at:"
       - name: Car check
