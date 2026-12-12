@@ -208,7 +208,7 @@ func _redraw() -> void:
 	var hs := _handle_size()
 	for ri in roads.size():
 		var r: Dictionary = roads[ri]
-		var sel := selection.get("kind", "") in ["road", "point"] and int(selection.get("road", -1)) == ri
+		var sel: bool = selection.get("kind", "") in ["road", "point"] and int(selection.get("road", -1)) == ri
 		var col: Color = ROAD_COLORS.get(r["type"], Color.WHITE)
 		if sel:
 			col = Color(1, 1, 1)
