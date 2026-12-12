@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.11.0
+# Yoru 夜 – 1.12.0
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -13,6 +13,14 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Újdonságok az 1.12.0-ban
+
+- **Összehúzással összeolvadó utak a szerkesztőben:** egy út végét (sárga négyzet) ráhúzod egy másik útra, kereszteződésre vagy útvégre, és elengedéskor automatikusan összeolvadnak. Útra húzva kereszteződés jön létre, két azonos fajtájú útvég egy úttá olvad, különböző fajtáknál kereszteződés lesz. A rózsaszín kör húzás közben mutatja, hova csatlakozik.
+- **Leválasztás:** egy kereszteződésből a színes rombuszt kihúzva az útvég leválik. Ha a fő út ezután egyenesen fut át, magától újra egy darab lesz.
+- **Valódi út a szerkesztőben:** ugyanaz az aszfalt és ugyanazok a kereszteződés-felületek látszanak, mint a játékban, és húzás közben újraépülnek. A játék és a szerkesztő közös kóddal építi az utakat (`scripts/road_mesh.gd`).
+- **Utak és Sziget fülek** a panelen; a kurzor alatti elemet kiemeli, és alul kiírja, mi az és mit lehet vele csinálni.
+- **Javítás:** a térkép-node zárolva van, így a Godot mozgató eszköze nem tudja elhúzni; a 3D nézet bal kattintásai mindig a szerkesztőhöz mennek.
 
 ## Újdonságok az 1.11.0-ban
 
@@ -166,6 +174,7 @@ települ a korábbira).
 1. Nyisd meg a projektet a Godotban. A jobb oldalon megjelenik a **Yoru térkép** panel. Ha nem látod: *Projekt → Projektbeállítások → Bővítmények*, ott kapcsold be a „Yoru térképszerkesztő”-t.
 2. Kattints a **Térkép megnyitása** gombra (vagy nyisd meg az `editor/terkepszerkeszto.tscn` jelenetet). Kamera: jobb egérgomb + WASD, görgő = zoom, felülnézet: Num 7.
 3. Eszközök:
+   - **Összehúzás:** egy út végét (sárga négyzet) húzd rá egy másik útra, kereszteződésre vagy útvégre: elengedéskor összeolvadnak. Kereszteződésből a színes rombuszt kihúzva leválik.
    - **Út rajzolása:** kattints pontonként. Ha egy meglévő útra vagy kereszteződésre kattintasz, oda csatlakozik (kereszteződés jön létre), és az út kész. Enter = kész szabad véggel, Esc = mégse. Az útfajtát (autópálya / hegyi / parti) a listából választod.
    - **Kijelölés / mozgatás:** húzd a töréspontokat (fehér) és a kereszteződéseket (zöld). Dupla klikk egy úton = új töréspont, Delete = törlés. Kijelölt kereszteződésnél a sugár állítható (0 = automatikus).
    - **Domborzat:** emelés, süllyesztés, lapítás, simítás, szárazföld, tenger. Az ecset mérete és erőssége csúszkával állítható.
