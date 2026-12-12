@@ -341,13 +341,16 @@ static func _connectors(c, loop: PackedVector3Array) -> void:
 	if c.terrain != null:
 		for r in c.terrain.roads:
 			var rs: PackedVector3Array = r["s"]
-			var a0 := Vector2(rs[0].x, rs[0].z)
-			if not c.ZONE.has_point(a0):
-				continue
-			var far := rs[mini(15, rs.size() - 1)]
-			var g := gap_toward(loop, 12.0, Vector2(far.x, far.z), a0)
-			g[1] = float(r["width"]) * 0.5 + 2.5
-			gaps.append(g)
+			for end in 2:
+				if int(r["a"] if end == 0 else r["b"]) >= 0:
+					continue
+				var a0 := Vector2(rs[0].x, rs[0].z) if end == 0 else Vector2(rs[rs.size() - 1].x, rs[rs.size() - 1].z)
+				if not c.ZONE.has_point(a0) or _min_dist(loop, a0) > 20.0:
+					continue
+				var far := rs[mini(15, rs.size() - 1)] if end == 0 else rs[maxi(rs.size() - 16, 0)]
+				var g := gap_toward(loop, 12.0, Vector2(far.x, far.z), a0)
+				g[1] = float(r["width"]) * 0.5 + 2.5
+				gaps.append(g)
 	barriers(c, loop, 12.0, true, gaps, "barrier", 2)
 
 
@@ -838,30 +841,18 @@ static func _island_roads(c) -> void:
 	if c.terrain == null:
 		return
 	var roads: Array = c.terrain.roads
-	# Junctions: road ends that meet another road
-	var joints := []
+	# Junctions come from the map editor: each road knows the junction at either end
+	var nodes := {}
+	for n in c.terrain.nodes:
+		nodes[int(n["id"])] = {"pos": n["pos"], "r": float(n["r"]), "arms": []}
 	for ri in roads.size():
-		var s: PackedVector3Array = roads[ri]["s"]
-		for end: int in [0, s.size() - 1]:
-			var p := Vector2(s[end].x, s[end].z)
-			for oi in roads.size():
-				if oi == ri:
-					continue
-				var o: Dictionary = roads[oi]
-				if _min_dist(o["s"], p) < float(o["width"]) * 0.5 + 14.0:
-					joints.append([p, oi, ri])
-	# Which road (or the Wangan loop) each road end joins
-	var hosts := {}
-	for j in joints:
-		var rs: PackedVector3Array = roads[j[2]]["s"]
-		var end := 0 if Vector2(rs[0].x, rs[0].z).distance_to(j[0]) < 1.0 else 1
-		hosts["%d:%d" % [j[2], end]] = [roads[j[1]]["s"], float(roads[j[1]]["width"]) * 0.5]
-	for ri in roads.size():
-		var rs: PackedVector3Array = roads[ri]["s"]
 		for end in 2:
-			var q := rs[0] if end == 0 else rs[rs.size() - 1]
-			if c.ZONE.has_point(Vector2(q.x, q.z)) and _min_dist(c.loop_samples, Vector2(q.x, q.z)) < 20.0:
-				hosts["%d:%d" % [ri, end]] = [c.loop_samples, 12.0]
+			var nid: int = roads[ri]["a"] if end == 0 else roads[ri]["b"]
+			if nodes.has(nid):
+				nodes[nid]["arms"].append([ri, end])
+	var real := {}
+	for nid in nodes:
+		real[nid] = _is_junction(nodes[nid], roads)
 	var gantry := 0
 	for ri in roads.size():
 		var r: Dictionary = roads[ri]
@@ -869,41 +860,173 @@ static func _island_roads(c) -> void:
 		var width: float = r["width"]
 		var hw := width * 0.5
 		var mode: int = r["mode"]
-		# The road stops at the edge of the road it joins; a flared mouth fills the corner
-		var ia := 0
-		var ib := s.size() - 1
+		var n := s.size()
+		var ia := 0          # ribbon range (runs 2.5 m into junction surfaces: no seams)
+		var ib := n - 1
+		var ja := 0          # rails and roadside range (stops at the junction edge)
+		var jb := n - 1
+		var gaps := []
 		for end in 2:
-			var key := "%d:%d" % [ri, end]
-			if not hosts.has(key):
-				continue
-			var hs: PackedVector3Array = hosts[key][0]
-			var hhw: float = hosts[key][1]
-			var i := _trim_end(s, end == 0, hs, hhw)
-			if end == 0:
-				ia = i
-			else:
-				ib = i
-			_mouth(c, s, i, end == 0, hs, hhw, hw)
+			var nid: int = r["a"] if end == 0 else r["b"]
+			var q := s[0] if end == 0 else s[n - 1]
+			if nodes.has(nid):
+				if not real[nid]:
+					continue
+				var nd: Dictionary = nodes[nid]
+				var cp := Vector2(nd["pos"].x, nd["pos"].z)
+				var rr: float = nd["r"]
+				var i := _trim_dist(s, end == 0, cp, rr - 2.5)
+				var j := _trim_dist(s, end == 0, cp, rr + 1.0)
+				if end == 0:
+					ia = i
+					ja = j
+				else:
+					ib = i
+					jb = j
+				gaps.append([cp, rr + 3.0])
+			elif c.ZONE.has_point(Vector2(q.x, q.z)) and _min_dist(c.loop_samples, Vector2(q.x, q.z)) < 20.0:
+				# free end on the Wangan loop: flared mouth onto the loop
+				var i := _trim_end(s, end == 0, c.loop_samples, 12.0)
+				_mouth(c, s, i, end == 0, c.loop_samples, 12.0, hw)
+				if end == 0:
+					ia = i
+					ja = i
+				else:
+					ib = i
+					jb = i
+				gaps.append([Vector2(q.x, q.z), 22.0])
 		if ib - ia >= 1:
 			ribbon(c, s.slice(ia, ib + 1), width, mode, false, 0.03)
-		var gaps := []
-		for j in joints:
-			if j[1] == ri:
-				gaps.append([j[0], float(roads[j[2]]["width"]) * 0.5 + 4.0])
-			elif j[2] == ri:
-				gaps.append([j[0], float(roads[j[1]]["width"]) * 0.5 + 7.0])
-		for end: int in [0, s.size() - 1]:
-			var p := Vector2(s[end].x, s[end].z)
-			if c.ZONE.has_point(p):
-				gaps.append([p, 22.0])
 		for b in r.get("bridges", []):
 			_bridge(c, s, hw, int(b[0]), int(b[1]), roads[int(b[2])])
+		if jb - ja < 2:
+			continue
+		var part := s.slice(ja, jb + 1)
 		if mode == 1:
-			barriers(c, s, hw, false, gaps, "barrier", 3)
-			gantry = _expressway_dressing(c, s, hw, gaps, gantry)
+			barriers(c, part, hw, false, gaps, "barrier", 3)
+			gantry = _expressway_dressing(c, part, hw, gaps, gantry)
 		else:
-			barriers(c, s, hw, false, gaps, "rail", 3)
-			_mountain_dressing(c, s, hw, gaps)
+			barriers(c, part, hw, false, gaps, "rail", 3)
+			_mountain_dressing(c, part, hw, gaps)
+	for nid in nodes:
+		if real[nid]:
+			_junction_surface(c, nodes[nid], roads)
+
+
+## A node is drawn as a junction when three or more roads meet, or two meet at an angle.
+## Two roads continuing straight on (a road the editor split) just join end to end.
+static func _is_junction(nd: Dictionary, roads: Array) -> bool:
+	var arms: Array = nd["arms"]
+	if arms.size() >= 3:
+		return true
+	if arms.size() < 2:
+		return false
+	var cp := Vector2(nd["pos"].x, nd["pos"].z)
+	var u0 := _arm_dir(roads, arms[0], cp, 6.0)
+	var u1 := _arm_dir(roads, arms[1], cp, 6.0)
+	return u0.angle_to(u1) < deg_to_rad(150.0) or roads[arms[0][0]]["type"] != roads[arms[1][0]]["type"]
+
+
+## Outward direction (XZ) of a road arm at distance d from the junction centre.
+static func _arm_dir(roads: Array, arm: Array, cp: Vector2, d: float) -> Vector3:
+	var s: PackedVector3Array = roads[arm[0]]["s"]
+	var from_start: bool = arm[1] == 0
+	var idx := _trim_dist(s, from_start, cp, d)
+	var nxt := clampi(idx + (1 if from_start else -1), 0, s.size() - 1)
+	var prv := clampi(idx - (1 if from_start else -1), 0, s.size() - 1)
+	var u := s[nxt] - s[prv]
+	u.y = 0.0
+	return u.normalized()
+
+
+## First sample (counted from the given end) at least `dist` metres from the centre.
+static func _trim_dist(s: PackedVector3Array, from_start: bool, cp: Vector2, dist: float) -> int:
+	var n := s.size()
+	for k in n:
+		var i := k if from_start else n - 1 - k
+		if Vector2(s[i].x, s[i].z).distance_to(cp) >= dist:
+			return i
+	return n - 1 if from_start else 0
+
+
+## 2D intersection of the lines a + ua*t and b + ub*s (XZ plane), or null.
+static func _isect(a: Vector3, ua: Vector3, b: Vector3, ub: Vector3) -> Variant:
+	var den := ua.x * ub.z - ua.z * ub.x
+	if absf(den) < 0.15:
+		return null
+	var t := ((b.x - a.x) * ub.z - (b.z - a.z) * ub.x) / den
+	return a + ua * t
+
+
+## Junction surface: one flat polygon at the junction's height joining the ends of its
+## roads, with rounded corners between neighbouring roads.
+static func _junction_surface(c, nd: Dictionary, roads: Array) -> void:
+	var ctr: Vector3 = nd["pos"]
+	var cp := Vector2(ctr.x, ctr.z)
+	var rr: float = nd["r"]
+	var arms := []
+	for arm in nd["arms"]:
+		var s: PackedVector3Array = roads[arm[0]]["s"]
+		var idx := _trim_dist(s, arm[1] == 0, cp, rr)
+		var u := _arm_dir(roads, arm, cp, rr)
+		var p := s[idx]
+		p.y = ctr.y
+		arms.append([u, float(roads[arm[0]]["width"]) * 0.5, p])
+	arms.sort_custom(func(p, q): return atan2((p[0] as Vector3).z, (p[0] as Vector3).x) < atan2((q[0] as Vector3).z, (q[0] as Vector3).x))
+	var poly := PackedVector3Array()
+	var n := arms.size()
+	for k in n:
+		var ua: Vector3 = arms[k][0]
+		var ha: float = arms[k][1]
+		var pa: Vector3 = arms[k][2]
+		var la := left_of(ua)
+		poly.append(pa + la * ha)
+		poly.append(pa - la * ha)
+		var ub: Vector3 = arms[(k + 1) % n][0]
+		var hb: float = arms[(k + 1) % n][1]
+		var pb: Vector3 = arms[(k + 1) % n][2]
+		var lb := left_of(ub)
+		var d := wrapf(atan2(ub.z, ub.x) - atan2(ua.z, ua.x), 0.0, TAU)
+		if d > PI - 0.25:
+			continue
+		# rounded corner between arm a's right kerb and arm b's left kerb
+		var ea := pa - la * ha
+		var eb := pb + lb * hb
+		var ci = _isect(ea, ua, eb, ub)
+		if ci != null:
+			var cv: Vector3 = ci
+			if Vector2(cv.x, cv.z).distance_to(cp) < rr * 2.5:
+				for j in range(1, 8):
+					var t := j / 8.0
+					poly.append(ea.lerp(cv, t).lerp(cv.lerp(eb, t), t))
+	if poly.size() < 3:
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := Vector3(0, 0.06, 0)
+	for k in poly.size():
+		var a := poly[k]
+		var b := poly[(k + 1) % poly.size()]
+		a.y = ctr.y
+		b.y = ctr.y
+		for v in [ctr, a, b]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2(0.5, 0.0))
+			st.add_vertex((v as Vector3) + top)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := ShaderMaterial.new()
+	m.shader = RoadShader
+	m.set_shader_parameter("mode", 3)
+	m.set_shader_parameter("width", 20.0)
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	c.add_child(mi)
+	c.register_road(PackedVector3Array([ctr]), rr)
+	var mp := PackedVector2Array()
+	for q in poly:
+		mp.append(Vector2(q.x, q.z))
+	c.map_polys.append(mp)
 
 
 ## Bridge deck under the road between samples i0..i1, with piers that keep clear of the

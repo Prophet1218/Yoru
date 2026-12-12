@@ -29,8 +29,8 @@ static func bake(m: Dictionary, out_dir: String = "res://world") -> Dictionary:
 	var roads: Array = m["roads"]
 	# --- road curves and junctions
 	var splines: Array = []
-	for r in roads:
-		splines.append(RoadNet.road_spline(r))
+	for ri in roads.size():
+		splines.append(RoadNet.road_spline(m, ri))
 	var nodes: Array = m["nodes"]
 	var radius := {}
 	for n in nodes:
@@ -87,16 +87,32 @@ static func bake(m: Dictionary, out_dir: String = "res://world") -> Dictionary:
 			else:
 				hf[i] = h
 	msgs.append("terep: %d ms" % (Time.get_ticks_msec() - t0))
-	# --- junction heights
+	# --- junction heights: average of the joining roads' own (smoothed, unconstrained)
+	# heights at the junction, so a junction sits where its roads naturally are
+	var node_sum := {}
+	for ri in roads.size():
+		var r: Dictionary = roads[ri]
+		var free := _free_profile(splines[ri], hl, r)
+		for end in 2:
+			var nid := int(r["a"]) if end == 0 else int(r["b"])
+			if nid < 0:
+				continue
+			var v: float = free[0] if end == 0 else free[free.size() - 1]
+			var acc: Vector2 = node_sum.get(nid, Vector2.ZERO)
+			node_sum[nid] = acc + Vector2(v, 1.0)
 	var node_y := {}
 	for n in nodes:
+		var nid := int(n["id"])
 		var x: float = n["x"]
 		var z: float = n["z"]
 		var zf := clampf(zone_weight(x, z) * 3.0, 0.0, 1.0)
 		var y := _bilinear(hl, x, z) * zf
+		if node_sum.has(nid):
+			var acc: Vector2 = node_sum[nid]
+			y = acc.x / acc.y
 		if zf >= 1.0:
 			y = maxf(y, 1.2)
-		node_y[int(n["id"])] = y
+		node_y[nid] = y
 	# --- road heights
 	var out_roads: Array = []
 	for ri in roads.size():
@@ -294,6 +310,22 @@ static func bake(m: Dictionary, out_dir: String = "res://world") -> Dictionary:
 
 
 ## Every road at a junction must be level with it out to the junction circle + 8 m.
+## A road's height profile without junction constraints (terrain, smoothed, grade-limited).
+static func _free_profile(s2: PackedVector2Array, hl: PackedFloat32Array, r: Dictionary) -> PackedFloat32Array:
+	var t: Dictionary = RoadNet.TYPES.get(r["type"], RoadNet.TYPES["parti"])
+	var n := s2.size()
+	var y := PackedFloat32Array()
+	y.resize(n)
+	for i in n:
+		y[i] = _bilinear(hl, s2[i].x, s2[i].y)
+	y = _box_smooth(y, 15)
+	for i in n:
+		y[i] *= clampf(zone_weight(s2[i].x, s2[i].y) * 3.0, 0.0, 1.0)
+	var g := (0.11 if int(t["mode"]) == 0 else 0.07) * RoadNet.SAMPLE_STEP
+	_grade(y, {}, g)
+	return y
+
+
 static func check_junctions(m: Dictionary, out_roads: Array, node_y: Dictionary, radius: Dictionary, msgs: PackedStringArray) -> int:
 	var bad := 0
 	for o in out_roads:

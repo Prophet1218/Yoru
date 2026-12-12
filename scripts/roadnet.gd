@@ -153,9 +153,9 @@ static func half_width(r: Dictionary) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Splines (same curve as the old offline generator)
+# Splines
 
-static func catmull(points: Array, closed: bool = false, step: float = SAMPLE_STEP) -> PackedVector2Array:
+static func catmull(points: Array, closed: bool = false, step: float = SAMPLE_STEP, pre: Vector2 = Vector2.INF, post: Vector2 = Vector2.INF) -> PackedVector2Array:
 	var n := points.size()
 	var out := PackedVector2Array()
 	if n == 0:
@@ -166,15 +166,8 @@ static func catmull(points: Array, closed: bool = false, step: float = SAMPLE_ST
 	var dense := PackedVector2Array()
 	var segs := n if closed else n - 1
 	for i in segs:
-		var p0: Vector2 = points[(i - 1 + n) % n] if (closed or i > 0) else points[0]
-		var p1: Vector2 = points[i]
-		var p2: Vector2 = points[(i + 1) % n]
-		var p3: Vector2 = points[(i + 2) % n] if (closed or i + 2 < n) else points[n - 1]
 		for k in 24:
-			var t := k / 24.0
-			var t2 := t * t
-			var t3 := t2 * t
-			dense.append(0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3))
+			dense.append(seg_point(points, i, k / 24.0, closed, pre, post))
 	if not closed:
 		dense.append(points[n - 1])
 	out.append(dense[0])
@@ -195,8 +188,75 @@ static func catmull(points: Array, closed: bool = false, step: float = SAMPLE_ST
 	return out
 
 
-static func road_spline(r: Dictionary) -> PackedVector2Array:
-	return catmull(r["pts"], false, SAMPLE_STEP)
+## Point at u (0..1) on curve segment i (between control points i and i+1). Centripetal
+## Catmull-Rom: never loops or overshoots, even next to very short segments.
+## pre/post: the control point before the first / after the last one (when a road
+## continues through a junction), otherwise the ends are extrapolated.
+static func seg_point(points: Array, i: int, u: float, closed: bool = false, pre: Vector2 = Vector2.INF, post: Vector2 = Vector2.INF) -> Vector2:
+	var n := points.size()
+	var p1: Vector2 = points[i]
+	var p2: Vector2 = points[(i + 1) % n]
+	var p0: Vector2
+	var p3: Vector2
+	if closed or i > 0:
+		p0 = points[(i - 1 + n) % n]
+	elif pre != Vector2.INF:
+		p0 = pre
+	else:
+		p0 = p1 + (p1 - p2)
+	if closed or i + 2 < n:
+		p3 = points[(i + 2) % n]
+	elif post != Vector2.INF:
+		p3 = post
+	else:
+		p3 = p2 + (p2 - p1)
+	var t0 := 0.0
+	var t1 := t0 + maxf(sqrt(p0.distance_to(p1)), 1e-3)
+	var t2 := t1 + maxf(sqrt(p1.distance_to(p2)), 1e-3)
+	var t3 := t2 + maxf(sqrt(p2.distance_to(p3)), 1e-3)
+	var t := lerpf(t1, t2, u)
+	var a1 := p0 * ((t1 - t) / (t1 - t0)) + p1 * ((t - t0) / (t1 - t0))
+	var a2 := p1 * ((t2 - t) / (t2 - t1)) + p2 * ((t - t1) / (t2 - t1))
+	var a3 := p2 * ((t3 - t) / (t3 - t2)) + p3 * ((t - t2) / (t3 - t2))
+	var b1 := a1 * ((t2 - t) / (t2 - t0)) + a2 * ((t - t0) / (t2 - t0))
+	var b2 := a2 * ((t3 - t) / (t3 - t1)) + a3 * ((t - t1) / (t3 - t1))
+	return b1 * ((t2 - t) / (t2 - t1)) + b2 * ((t - t1) / (t2 - t1))
+
+
+static func road_spline(m: Dictionary, ri: int, step: float = SAMPLE_STEP) -> PackedVector2Array:
+	var r: Dictionary = m["roads"][ri]
+	return catmull(r["pts"], false, step, continuation(m, ri, 0), continuation(m, ri, 1))
+
+
+## If the road continues through the junction at this end (another road of the same
+## type leaving roughly straight on), that road's next control point, else INF. Keeps
+## a road that is split by a junction one smooth curve.
+static func continuation(m: Dictionary, ri: int, end: int) -> Vector2:
+	var r: Dictionary = m["roads"][ri]
+	var nid := int(r["a"]) if end == 0 else int(r["b"])
+	var pts: Array = r["pts"]
+	if nid < 0 or pts.size() < 2:
+		return Vector2.INF
+	var c: Vector2 = pts[0] if end == 0 else pts[pts.size() - 1]
+	var inner: Vector2 = pts[1] if end == 0 else pts[pts.size() - 2]
+	var mine := (inner - c).normalized()
+	var best := Vector2.INF
+	var best_dot := -0.5 # at least 120 degrees apart
+	for arm in arms_of(m, nid):
+		if arm[0] == ri and arm[1] == end:
+			continue
+		var o: Dictionary = m["roads"][arm[0]]
+		if o["type"] != r["type"]:
+			continue
+		var op: Array = o["pts"]
+		if op.size() < 2:
+			continue
+		var q: Vector2 = op[1] if arm[1] == 0 else op[op.size() - 2]
+		var d := mine.dot((q - c).normalized())
+		if d < best_dot:
+			best_dot = d
+			best = q
+	return best
 
 
 ## Outward direction of a road at one of its ends (from samples a few metres in).
@@ -246,21 +306,16 @@ static func junction_radius(m: Dictionary, id: int, splines: Array) -> float:
 # Editing
 
 ## Nearest point on a road's curve: [distance, point, control segment index].
-static func nearest_on_road(r: Dictionary, p: Vector2) -> Array:
+static func nearest_on_road(m: Dictionary, ri: int, p: Vector2) -> Array:
+	var r: Dictionary = m["roads"][ri]
 	var pts: Array = r["pts"]
-	var n := pts.size()
+	var pre := continuation(m, ri, 0)
+	var post := continuation(m, ri, 1)
 	var best := [INF, Vector2.ZERO, 0]
-	for i in n - 1:
-		var p0: Vector2 = pts[i - 1] if i > 0 else pts[0]
-		var p1: Vector2 = pts[i]
-		var p2: Vector2 = pts[i + 1]
-		var p3: Vector2 = pts[i + 2] if i + 2 < n else pts[n - 1]
-		var prev := p1
+	for i in pts.size() - 1:
+		var prev: Vector2 = pts[i]
 		for k in range(1, 25):
-			var t := k / 24.0
-			var t2 := t * t
-			var t3 := t2 * t
-			var q: Vector2 = 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3)
+			var q := seg_point(pts, i, k / 24.0, false, pre, post)
 			var c := Geometry2D.get_closest_point_to_segment(p, prev, q)
 			var d := c.distance_to(p)
 			if d < best[0]:
@@ -270,30 +325,38 @@ static func nearest_on_road(r: Dictionary, p: Vector2) -> Array:
 
 
 ## Splits road ri at point p (on or near it) with a new junction. Returns the node id.
+## A control point close to the split point is moved onto it (no short kinked segments);
+## a point near a free road end turns that end into a junction instead.
 static func split_road(m: Dictionary, ri: int, p: Vector2) -> int:
+	const SN := 15.0
 	var r: Dictionary = m["roads"][ri]
-	var near := nearest_on_road(r, p)
+	var near := nearest_on_road(m, ri, p)
 	var q: Vector2 = near[1]
 	var k: int = near[2]
 	var pts: Array = r["pts"]
+	var n := pts.size()
 	var nid := next_id(m["nodes"])
+	for end in 2:
+		var ep: Vector2 = pts[0] if end == 0 else pts[n - 1]
+		var key := "a" if end == 0 else "b"
+		if ep.distance_to(q) < SN and int(r[key]) < 0:
+			m["nodes"].append({"id": nid, "x": ep.x, "z": ep.y, "r": 0.0})
+			r[key] = nid
+			return nid
 	m["nodes"].append({"id": nid, "x": q.x, "z": q.y, "r": 0.0})
+	var cut_a := k + 1   # first keeps pts[0 .. cut_a-1]
+	var cut_b := k + 1   # second keeps pts[cut_b ..]
+	if k > 0 and (pts[k] as Vector2).distance_to(q) < SN:
+		cut_a = k
+	elif k + 1 < n - 1 and (pts[k + 1] as Vector2).distance_to(q) < SN:
+		cut_b = k + 2
 	var first: Array[Vector2] = []
-	for i in k + 1:
+	for i in cut_a:
 		first.append(pts[i])
-	if first[first.size() - 1].distance_to(q) > 4.0:
-		first.append(q)
-	else:
-		first[first.size() - 1] = q
+	first.append(q)
 	var second: Array[Vector2] = [q]
-	for i in range(k + 1, pts.size()):
-		if i == k + 1 and (pts[i] as Vector2).distance_to(q) <= 4.0 and i < pts.size() - 1:
-			continue
+	for i in range(cut_b, n):
 		second.append(pts[i])
-	if first.size() < 2:
-		first.insert(0, pts[0])
-	if second.size() < 2:
-		second.append(pts[pts.size() - 1])
 	var old_b := int(r["b"])
 	r["pts"] = first
 	r["b"] = nid
@@ -319,7 +382,7 @@ static func snap_target(m: Dictionary, p: Vector2, exclude_road: int = -1) -> Ar
 	for ri in roads.size():
 		if ri == exclude_road:
 			continue
-		var s := road_spline(roads[ri])
+		var s := road_spline(m, ri, 4.0)
 		for q in s:
 			var d := q.distance_to(p)
 			if d < br:
