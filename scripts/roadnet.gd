@@ -21,6 +21,7 @@ const SAMPLE_STEP := 2.0
 const SNAP_NODE := 26.0   # clicking this close to a junction connects to it
 const SNAP_ROAD := 18.0   # clicking this close to a road makes a new junction on it
 const MAX_RADIUS := 40.0
+const CITY_MAX_RADIUS := 15.0
 
 
 # ---------------------------------------------------------------------------
@@ -284,8 +285,11 @@ static func junction_radius(m: Dictionary, id: int, splines: Array) -> float:
 	var arms := arms_of(m, id)
 	var dirs := []
 	var hw_max := 0.0
+	var all_city := true
 	for arm in arms:
 		var r: Dictionary = m["roads"][arm[0]]
+		if r["type"] != "varosi":
+			all_city = false
 		var hw := half_width(r)
 		hw_max = maxf(hw_max, hw)
 		dirs.append([end_dir(splines[arm[0]], arm[1]), hw])
@@ -302,7 +306,8 @@ static func junction_radius(m: Dictionary, id: int, splines: Array) -> float:
 		var hw := maxf(float(dirs[k][1]), float(dirs[(k + 1) % dirs.size()][1]))
 		if ang > 0.05 and ang < PI - 0.2:
 			t = maxf(t, hw / tan(ang * 0.5) + 3.0)
-	return clampf(t, hw_max + 2.0, MAX_RADIUS)
+	# city street junctions stay compact (as in the old city grid)
+	return clampf(t, hw_max + 2.0, CITY_MAX_RADIUS if all_city else MAX_RADIUS)
 
 
 # ---------------------------------------------------------------------------

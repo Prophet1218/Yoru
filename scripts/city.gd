@@ -1167,11 +1167,17 @@ func _frontage(e: Dictionary, side: float) -> void:
 func _fillers() -> void:
 	if nodes.is_empty():
 		return
+	# the area spanned by the real city junctions (not the exits out on the loop)
 	var lo := Vector2(INF, INF)
 	var hi := Vector2(-INF, -INF)
-	for p in nodes:
+	for i in nodes.size():
+		if not _node_all_city[i]:
+			continue
+		var p := nodes[i]
 		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.z))
 		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.z))
+	if lo.x == INF:
+		return
 	var cell := 34.0
 	var gx := lo.x + cell * 0.5
 	while gx < hi.x:

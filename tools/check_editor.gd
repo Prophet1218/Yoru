@@ -10,6 +10,8 @@ func _initialize() -> void:
 	var ed = Ed.new()
 	root.add_child(ed)
 	ed.reload()
+	ed._heal_all() # tidy the map first (two straight road pieces become one)
+	ed._refresh()
 	var m: Dictionary = ed.m
 	var roads0: int = m["roads"].size()
 	var nodes0: int = m["nodes"].size()
