@@ -48,8 +48,9 @@ func _initialize() -> void:
 	# picking through a camera looking down
 	var cam := Camera3D.new()
 	root.add_child(cam)
-	cam.global_position = Vector3(mid.x, 900, mid.y + 300)
-	cam.look_at(Vector3(mid.x, 0, mid.y))
+	await process_frame
+	cam.look_at_from_position(Vector3(mid.x, 900, mid.y + 300), Vector3(mid.x, 0, mid.y))
+	cam.make_current()
 	var vp := root.get_visible_rect().size
 	var hit: Vector3 = ed.ground_hit(cam, vp * 0.5)
 	print("EDCHECK ground hit %s (aim %s)" % [hit, mid])

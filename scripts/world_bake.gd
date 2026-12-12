@@ -114,6 +114,47 @@ static func bake(m: Dictionary, out_dir: String = "res://world") -> Dictionary:
 		if zf >= 1.0:
 			y = maxf(y, 1.2)
 		node_y[nid] = y
+	# Junction heights must be reachable from each other within the roads' grade limit:
+	# where two junctions are too far apart in height for the road between them, both
+	# move towards each other (free road ends act as fixed anchors).
+	var links := []
+	for ri in roads.size():
+		var r: Dictionary = roads[ri]
+		var s2: PackedVector2Array = splines[ri]
+		var t: Dictionary = RoadNet.TYPES.get(r["type"], RoadNet.TYPES["parti"])
+		var gm := 0.11 if int(t["mode"]) == 0 else 0.07
+		var length := maxf(s2.size() - 1, 1) * RoadNet.SAMPLE_STEP
+		var a := int(r["a"])
+		var b := int(r["b"])
+		var la := float(radius.get(a, 0.0)) + LANDING if a >= 0 else 0.0
+		var lb := float(radius.get(b, 0.0)) + LANDING if b >= 0 else 0.0
+		var allowed := gm * maxf(length - la - lb, 0.0) * 0.85
+		var free := _free_profile(s2, hl, r)
+		links.append([a, b, allowed, free[0], free[free.size() - 1]])
+	for _it in 80:
+		var moved := 0.0
+		for l in links:
+			var a: int = l[0]
+			var b: int = l[1]
+			if a < 0 and b < 0:
+				continue
+			var ya: float = node_y[a] if a >= 0 else l[3]
+			var yb: float = node_y[b] if b >= 0 else l[4]
+			var diff := ya - yb
+			var excess := absf(diff) - float(l[2])
+			if excess <= 0.0:
+				continue
+			var sg := signf(diff)
+			if a >= 0 and b >= 0:
+				node_y[a] = ya - sg * excess * 0.5
+				node_y[b] = yb + sg * excess * 0.5
+			elif a >= 0:
+				node_y[a] = ya - sg * excess
+			else:
+				node_y[b] = yb + sg * excess
+			moved += excess
+		if moved < 0.01:
+			break
 	# --- road heights
 	var out_roads: Array = []
 	for ri in roads.size():
@@ -168,6 +209,13 @@ static func bake(m: Dictionary, out_dir: String = "res://world") -> Dictionary:
 			s3[i] = Vector3(s2[i].x, y[i], s2[i].y)
 		out_roads.append({"r": r, "t": t, "s": s3, "fixed": fixed, "glim": g / RoadNet.SAMPLE_STEP, "bridges": []})
 	_bridges(out_roads, msgs)
+	for o in out_roads:
+		var s: PackedVector3Array = o["s"]
+		var worst := 0.0
+		for i in range(1, s.size()):
+			worst = maxf(worst, absf(s[i].y - s[i - 1].y) / maxf(Vector2(s[i].x - s[i - 1].x, s[i].z - s[i - 1].z).length(), 0.5))
+		if worst > float(o["glim"]) * 1.6:
+			msgs.append("meredek: %s %.0f%%" % [o["r"]["name"], worst * 100.0])
 	msgs.append("utak: %d ms" % (Time.get_ticks_msec() - t0))
 	# --- stamp roads into the terrain (cut and fill)
 	var road_h := PackedFloat32Array()
