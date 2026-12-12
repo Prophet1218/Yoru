@@ -28,7 +28,6 @@ const NODE_R := 9.0
 const CAM := Vector2(0.42, 0.91)
 ## Flat area around the city, the Wangan loop, plaza and port (ground y = 0).
 const ZONE := Rect2(-300.0, -170.0, 1120.0, 640.0)
-const EXITS := [Vector2i(6, 1), Vector2i(6, 5), Vector2i(1, 6), Vector2i(5, 6), Vector2i(3, 0), Vector2i(0, 3)]
 
 const NEON := [
 	Color(1.0, 0.15, 0.6), Color(0.1, 0.9, 1.0), Color(0.65, 0.25, 1.0),
@@ -131,7 +130,6 @@ var _city_grid := {}
 var _occupied := {}
 var _marquee_t := 0.0
 var _blink_t := 0.0
-var _node_index := {}
 
 
 func build() -> void:
@@ -149,8 +147,8 @@ func build() -> void:
 	_setup_materials()
 	_ground()
 	_road_graph()
-	_build_roads()
 	Districts.build_roads(self)
+	_build_roads()
 	_frontage_all()
 	_fillers()
 	_street_trees()
@@ -752,96 +750,88 @@ func _ground() -> void:
 	add_child(mi)
 
 
+## City streets come from the map (world/map.json, road type "varosi"), drawn in the
+## map editor. Their junction surfaces and road surfaces are built with the island roads
+## (districts.gd); this adds the city dressing: sidewalks, zebras, lamps, corner kerbs.
+var _map_node := {}        # map node id -> city node index
+var _node_all_city: Array[bool] = []
+
+
 func _road_graph() -> void:
-	for i in GRID + 1:
-		for j in GRID + 1:
-			var p := Vector3(i * SPACING, 0.0, j * SPACING)
-			var ij := Vector2i(i, j)
-			var boundary := i == 0 or j == 0 or i == GRID or j == GRID
-			if EXITS.has(ij):
-				pass
-			elif boundary:
-				if i == 0 or i == GRID:
-					p.z += _rng.randf_range(-10.0, 10.0)
-				else:
-					p.x += _rng.randf_range(-10.0, 10.0)
-			else:
-				p += Vector3(_rng.randf_range(-14.0, 14.0), 0.0, _rng.randf_range(-14.0, 14.0))
-			_node_index[ij] = nodes.size()
-			nodes.append(p)
-			node_edges.append([])
-	var pairs := []
-	for i in GRID + 1:
-		for j in GRID + 1:
-			if i < GRID:
-				pairs.append([Vector2i(i, j), Vector2i(i + 1, j)])
-			if j < GRID:
-				pairs.append([Vector2i(i, j), Vector2i(i, j + 1)])
-	# Remove some interior streets
-	pairs.shuffle()
-	var keep := []
-	var removed := 0
-	for pr in pairs:
-		var a: Vector2i = pr[0]
-		var b: Vector2i = pr[1]
-		var interior := a.x > 0 and a.y > 0 and a.x < GRID and a.y < GRID and b.x > 0 and b.y > 0 and b.x < GRID and b.y < GRID
-		if interior and removed < 11 and _rng.randf() < 0.35:
-			removed += 1
+	if terrain == null:
+		return
+	var tnodes := {}
+	for n in terrain.nodes:
+		tnodes[int(n["id"])] = n
+	var arms := {}
+	var city_arms := {}
+	for r in terrain.roads:
+		for k in ["a", "b"]:
+			var id := int(r[k])
+			if id >= 0:
+				arms[id] = int(arms.get(id, 0)) + 1
+				if r["type"] == "varosi":
+					city_arms[id] = int(city_arms.get(id, 0)) + 1
+	for r in terrain.roads:
+		if r["type"] != "varosi":
 			continue
-		keep.append(pr)
-	# Diagonal streets through a few cells
-	for k in 5:
-		var i := _rng.randi_range(0, GRID - 1)
-		var j := _rng.randi_range(0, GRID - 1)
-		if _rng.randf() < 0.5:
-			keep.append([Vector2i(i, j), Vector2i(i + 1, j + 1)])
-		else:
-			keep.append([Vector2i(i + 1, j), Vector2i(i, j + 1)])
-	# Curved edges
-	var seen := {}
-	for pr in keep:
-		var ia: int = _node_index[pr[0]]
-		var ib: int = _node_index[pr[1]]
-		var key := Vector2i(mini(ia, ib), maxi(ia, ib))
-		if seen.has(key):
+		var s: PackedVector3Array = r["s"]
+		if s.size() < 2:
 			continue
-		seen[key] = true
-		var a := nodes[ia]
-		var b := nodes[ib]
-		var mid := (a + b) * 0.5
-		var dirv := (b - a).normalized()
-		var perp := Vector3(dirv.z, 0, -dirv.x)
-		var bend := 0.0
-		if _rng.randf() < 0.65:
-			bend = _rng.randf_range(-15.0, 15.0)
-		var pts := [Vector2(a.x, a.z), Vector2(mid.x + perp.x * bend, mid.z + perp.z * bend), Vector2(b.x, b.z)]
-		var s := Districts.spline(pts, false, 2.0)
+		var ia := _city_node(int(r["a"]), s[0], tnodes)
+		var ib := _city_node(int(r["b"]), s[s.size() - 1], tnodes)
 		var length := 0.0
 		for i in range(1, s.size()):
 			length += s[i].distance_to(s[i - 1])
 		node_edges[ia].append(edges.size())
 		node_edges[ib].append(edges.size())
 		edges.append({"a": ia, "b": ib, "s": s, "len": length})
+	node_signal.clear()
+	_node_all_city.clear()
 	for i in nodes.size():
-		node_signal.append((node_edges[i] as Array).size() >= 3)
+		var id: int = _node_ids[i]
+		node_signal.append(id >= 0 and int(arms.get(id, 0)) >= 3)
+		_node_all_city.append(id >= 0 and int(arms.get(id, 0)) == int(city_arms.get(id, 0)))
 	# Spawn on a street near the centre
+	if edges.is_empty():
+		return
 	var best := 0
 	var bd := INF
 	for k in edges.size():
-		var s: PackedVector3Array = edges[k]["s"]
-		var m := s[s.size() / 2]
-		var d := m.distance_to(Vector3(EXTENT * 0.5, 0, EXTENT * 0.5 + 20.0))
+		var es: PackedVector3Array = edges[k]["s"]
+		var d := es[es.size() / 2].distance_to(Vector3(180.0, 0, 200.0))
 		if d < bd:
 			bd = d
 			best = k
-	var es: PackedVector3Array = edges[best]["s"]
-	var mi := es.size() / 2
-	var t := (es[mi + 1] - es[mi]).normalized()
-	spawn_position = es[mi] + Vector3(t.z, 0, -t.x) * 3.0
+	var sp: PackedVector3Array = edges[best]["s"]
+	var mi := sp.size() / 2
+	var t := (sp[mi + 1] - sp[mi]).normalized()
+	spawn_position = sp[mi] + Vector3(t.z, 0, -t.x) * 3.0
 	spawn_heading = atan2(-t.x, -t.z)
 
 
-## Outward directions of a node's streets (plus the exit road for boundary exits).
+var _node_ids: Array[int] = []
+
+
+## City node index for a map junction (or a free street end), created on first use.
+func _city_node(id: int, p: Vector3, tnodes: Dictionary) -> int:
+	if id >= 0 and _map_node.has(id):
+		return _map_node[id]
+	var pos := p
+	var r := 0.0
+	if id >= 0 and tnodes.has(id):
+		pos = tnodes[id]["pos"]
+		r = float(tnodes[id]["r"])
+	nodes.append(pos)
+	node_edges.append([])
+	node_trim.append(r)
+	_node_ids.append(id)
+	if id >= 0:
+		_map_node[id] = nodes.size() - 1
+	return nodes.size() - 1
+
+
+## Outward directions of a node's streets.
 func _node_arms(ni: int) -> Array:
 	var arms := []
 	for ei in node_edges[ni]:
@@ -851,39 +841,8 @@ func _node_arms(ni: int) -> Array:
 		var p0 := es[0] if from_a else es[es.size() - 1]
 		var p1 := es[mini(4, es.size() - 1)] if from_a else es[maxi(es.size() - 5, 0)]
 		arms.append([(p1 - p0).normalized(), HALF_ROAD, ei])
-	for k in EXITS.size():
-		if _node_index.get(EXITS[k], -1) == ni:
-			var ij: Vector2i = EXITS[k]
-			var dirv := Vector3.RIGHT
-			if ij.y == GRID:
-				dirv = Vector3.BACK
-			elif ij.y == 0:
-				dirv = Vector3.FORWARD
-			elif ij.x == 0:
-				dirv = Vector3.LEFT
-			arms.append([dirv, 7.0, -1])
 	arms.sort_custom(func(p, q): return atan2((p[0] as Vector3).z, (p[0] as Vector3).x) < atan2((q[0] as Vector3).z, (q[0] as Vector3).x))
 	return arms
-
-
-func _compute_trims() -> void:
-	node_trim.clear()
-	for ni in nodes.size():
-		var arms := _node_arms(ni)
-		var t := 8.0
-		for k in arms.size():
-			if arms.size() < 2:
-				break
-			var ua: Vector3 = arms[k][0]
-			var ub: Vector3 = arms[(k + 1) % arms.size()][0]
-			var ang := ua.angle_to(ub)
-			if ang > 0.05 and ang < PI - 0.3:
-				t = maxf(t, HALF_ROAD / tan(ang * 0.5) + 2.0)
-		var is_exit := false
-		for ij in EXITS:
-			if _node_index.get(ij, -1) == ni:
-				is_exit = true
-		node_trim.append(12.0 if is_exit else clampf(t, 8.0, 15.0))
 
 
 ## Junction size towards one street: never more than 45% of the street, so short
@@ -898,9 +857,6 @@ func trim_of(ni: int, ei: int) -> float:
 func _arm_end(ni: int, arm: Array) -> Array:
 	var ei: int = arm[2]
 	var t := trim_of(ni, ei)
-	if ei < 0:
-		var u: Vector3 = arm[0]
-		return [nodes[ni] + u * t, u, t]
 	var e: Dictionary = edges[ei]
 	var es: PackedVector3Array = e["s"]
 	var from_a: bool = e["a"] == ni
@@ -943,25 +899,16 @@ func _intersect(a: Vector3, ua: Vector3, b: Vector3, ub: Vector3) -> Variant:
 
 
 func _build_roads() -> void:
-	_compute_trims()
-	# Register every street first so sidewalks and trees can avoid all of them
-	for e in edges:
-		register_road(e["s"], HALF_ROAD)
-	for i in nodes.size():
-		register_road(PackedVector3Array([nodes[i]]), node_trim[i])
-	for e in edges:
+	# (street and junction surfaces are already built and registered by districts.gd)
+	for ei in edges.size():
+		var e: Dictionary = edges[ei]
 		var s: PackedVector3Array = e["s"]
 		var ia: int = e["a"]
 		var ib: int = e["b"]
 		var na: Vector3 = nodes[ia]
 		var nb: Vector3 = nodes[ib]
-		var ta: float = trim_of(ia, edges.find(e))
-		var tb: float = trim_of(ib, edges.find(e))
-		# The street runs 2.5 m into each junction surface so no seam shows
-		var i0 := _trim_index(s, true, maxf(ta - 2.5, 0.0))
-		var i1 := _trim_index(s, false, maxf(tb - 2.5, 0.0))
-		if i1 - i0 >= 1:
-			Districts.ribbon(self, s.slice(i0, i1 + 1), ROAD_W, 2, false, 0.03)
+		var ta: float = trim_of(ia, ei)
+		var tb: float = trim_of(ib, ei)
 		for p in s:
 			_city_add(p, 0.0)
 		# Sidewalks on both sides, trimmed at the crossings and wherever they
@@ -1027,29 +974,28 @@ func _build_roads() -> void:
 				add_box("bump_k", s[mi] + l * (-4.8 + k * 2.4) + Vector3(0, 0.09, 0), Vector3(1.0, 0.16, 1.32), yaw)
 			add_feature(s[mi], t, HALF_ROAD, 1.5, 0.17, 0)
 	for i in nodes.size():
-		_junction(i)
+		_corner_walks(i)
 		_city_add(nodes[i], 1.0)
 
 
-## Junction surface: a polygon joining the ends of its streets with rounded
-## kerb corners, plus curved corner sidewalks.
-func _junction(ni: int) -> void:
+## Corner sidewalks (curved kerbs) and faint turn guides at a city junction. The
+## junction surface itself is built by districts.gd.
+func _corner_walks(ni: int) -> void:
+	if not _node_all_city[ni] or node_trim[ni] <= 0.0:
+		return
 	var c := nodes[ni]
 	var arms := _node_arms(ni)
+	var n := arms.size()
+	if n < 2:
+		return
 	var ends := []
 	for arm in arms:
 		ends.append(_arm_end(ni, arm))
-	var poly := PackedVector3Array()
-	var n := arms.size()
 	for k in n:
 		var ua: Vector3 = ends[k][1]
 		var ha: float = arms[k][1]
 		var la := _left(ua)
 		var pa: Vector3 = ends[k][0]
-		poly.append(pa + la * ha)
-		poly.append(pa - la * ha)
-		if n < 2:
-			continue
 		var ub: Vector3 = ends[(k + 1) % n][1]
 		var hb: float = arms[(k + 1) % n][1]
 		var lb := _left(ub)
@@ -1057,37 +1003,18 @@ func _junction(ni: int) -> void:
 		var d := wrapf(atan2(ub.z, ub.x) - atan2(ua.z, ua.x), 0.0, TAU)
 		if d > PI - 0.25:
 			continue
-		# Corner between arm a's (-la) kerb and arm b's (+lb) kerb
-		var ea := pa - la * ha
-		var eb := pb + lb * hb
-		var ci = _intersect(ea, ua, eb, ub)
-		if ci != null:
-			var cv: Vector3 = ci
-			for q in [0.25, 0.5, 0.75]:
-				var t: float = q
-				poly.append(ea.lerp(cv, t).lerp(cv.lerp(eb, t), t))
-		# Curved corner sidewalk
 		var wa := pa - la * (ha + WALK * 0.5)
 		var wb := pb + lb * (hb + WALK * 0.5)
 		var cw = _intersect(wa, ua, wb, ub)
-		if cw != null and arms[k][2] >= 0 and arms[(k + 1) % n][2] >= 0:
+		if cw != null:
 			var cwv: Vector3 = cw
+			if cwv.distance_to(c) > node_trim[ni] * 3.0:
+				continue
 			var path := PackedVector3Array()
 			for j in 9:
 				var t := j / 8.0
 				path.append(wa.lerp(cwv, t).lerp(cwv.lerp(wb, t), t))
 			_strip(path, WALK, 0.12, _mats["walk"])
-	if poly.size() < 3:
-		return
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for k in poly.size():
-		var a := poly[k]
-		var b := poly[(k + 1) % poly.size()]
-		for v in [c, a, b]:
-			st.set_normal(Vector3.UP)
-			st.set_uv(Vector2(0.5, 0.0))
-			st.add_vertex((v as Vector3) + Vector3(0, 0.06, 0))
 	# Faint dotted turn guides between neighbouring streets (as painted in Japan)
 	if n >= 3:
 		for k in n:
@@ -1108,19 +1035,6 @@ func _junction(ni: int) -> void:
 				var q2 := a2.lerp(c, tt + 0.01).lerp(c.lerp(b2, tt + 0.01), tt + 0.01)
 				var dv := q2 - q
 				add_plane("mark_dim", q + Vector3(0, 0.085, 0), Vector2(0.18, 0.7), atan2(dv.x, dv.z))
-	var mp := PackedVector2Array()
-	for q in poly:
-		mp.append(Vector2(q.x, q.z))
-	map_polys.append(mp)
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	var m := ShaderMaterial.new()
-	m.shader = RoadShader
-	m.set_shader_parameter("mode", 3)
-	m.set_shader_parameter("width", ROAD_W)
-	mi.material_override = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
 
 
 func _city_add(p: Vector3, kind: float) -> void:
@@ -1248,51 +1162,62 @@ func _frontage(e: Dictionary, side: float) -> void:
 		pos += (w + _rng.randf_range(0.4, 1.6)) if placed else 3.0
 
 
-## Interior of each cell: parks, shrines, parking lots, yokocho, towers.
+## Inside the blocks between streets: parks, shrines, parking lots, yokocho, towers.
+## Candidate spots on a grid over the city, wherever the streets leave room.
 func _fillers() -> void:
-	for i in GRID:
-		for j in GRID:
-			var a: Vector3 = nodes[_node_index[Vector2i(i, j)]]
-			var b: Vector3 = nodes[_node_index[Vector2i(i + 1, j)]]
-			var c: Vector3 = nodes[_node_index[Vector2i(i, j + 1)]]
-			var d: Vector3 = nodes[_node_index[Vector2i(i + 1, j + 1)]]
-			var ctr := (a + b + c + d) * 0.25
-			var dirv := (b - a).normalized()
-			var basis := Basis(Vector3.UP, atan2(dirv.x, dirv.z) + PI * 0.5)
-			var special_done := false
-			for attempt in 14:
-				var off := Vector3(_rng.randf_range(-16.0, 16.0), 0, _rng.randf_range(-16.0, 16.0)) if attempt > 0 else Vector3.ZERO
-				var o := Transform3D(basis, ctr + off)
-				var r := _rng.randf()
-				var kind := "tower"
-				if not special_done:
-					if r < 0.22:
-						kind = "park"
-					elif r < 0.34:
-						kind = "shrine"
-					elif r < 0.5:
-						kind = "lot"
-					elif r < 0.62:
-						kind = "yokocho"
-				for size: float in [28.0, 22.0, 16.0, 12.0]:
-					if kind != "tower" and size < 16.0:
-						break
-					if _footprint_free(o, size, size, WALK + 0.8):
-						match kind:
-							"park":
-								_park(o, size)
-							"shrine":
-								_shrine(o, size)
-							"lot":
-								_parking_lot(o, size)
-							"yokocho":
-								_yokocho(o, size)
-							_:
-								_building(o, size * 0.85, size * 0.85)
-						if kind != "tower":
-							special_done = true
-						_occupy(o, size, size)
-						break
+	if nodes.is_empty():
+		return
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for p in nodes:
+		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.z))
+		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.z))
+	var cell := 34.0
+	var gx := lo.x + cell * 0.5
+	while gx < hi.x:
+		var gz := lo.y + cell * 0.5
+		while gz < hi.y:
+			_filler_at(Vector3(gx, 0, gz))
+			gz += cell
+		gx += cell
+
+
+func _filler_at(ctr: Vector3) -> void:
+	var near := nearest_road(ctr)
+	var dirv := Vector3.RIGHT
+	if near.size() >= 2 and near[1] is Vector3:
+		dirv = near[1]
+	var basis := Basis(Vector3.UP, atan2(dirv.x, dirv.z) + PI * 0.5)
+	for attempt in 6:
+		var off := Vector3(_rng.randf_range(-8.0, 8.0), 0, _rng.randf_range(-8.0, 8.0)) if attempt > 0 else Vector3.ZERO
+		var o := Transform3D(basis, ctr + off)
+		var r := _rng.randf()
+		var kind := "tower"
+		if r < 0.18:
+			kind = "park"
+		elif r < 0.28:
+			kind = "shrine"
+		elif r < 0.42:
+			kind = "lot"
+		elif r < 0.52:
+			kind = "yokocho"
+		for size: float in [28.0, 22.0, 16.0, 12.0]:
+			if kind != "tower" and size < 16.0:
+				break
+			if _footprint_free(o, size, size, WALK + 0.8):
+				match kind:
+					"park":
+						_park(o, size)
+					"shrine":
+						_shrine(o, size)
+					"lot":
+						_parking_lot(o, size)
+					"yokocho":
+						_yokocho(o, size)
+					_:
+						_building(o, size * 0.85, size * 0.85)
+				_occupy(o, size, size)
+				return
 
 
 func _street_trees() -> void:

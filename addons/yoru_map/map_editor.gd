@@ -24,6 +24,8 @@ const ROAD_COLORS := {
 	"autopalya": Color(1.0, 0.72, 0.25),
 	"hegyi": Color(0.78, 0.55, 1.0),
 	"parti": Color(0.3, 0.9, 0.85),
+	"varosi": Color(0.95, 0.95, 0.95),
+	"wangan": Color(1.0, 0.45, 0.2),
 }
 const BRUSHES := ["land", "sea"]
 

@@ -15,19 +15,6 @@ const PLAZA := Rect2(-170.0, 130.0, 130.0, 120.0)
 const SEAWALL_Z := 470.0
 const PIER := Rect2(-120.0, 438.0, 260.0, 102.0)
 
-const LOOP_PTS := [
-	Vector2(0, 425), Vector2(180, 428), Vector2(360, 425), Vector2(540, 418), Vector2(700, 405),
-	Vector2(745, 330), Vector2(750, 180), Vector2(745, 30), Vector2(700, -60), Vector2(560, -95),
-	Vector2(360, -100), Vector2(180, -98), Vector2(0, -95), Vector2(-160, -90), Vector2(-225, -20),
-	Vector2(-235, 180), Vector2(-228, 360), Vector2(-170, 418), Vector2(-80, 425),
-]
-const TOUGE_PTS := [
-	Vector2(372, 60), Vector2(430, 60), Vector2(470, 40), Vector2(520, 0), Vector2(580, -20),
-	Vector2(640, 10), Vector2(660, 60), Vector2(620, 95), Vector2(560, 90), Vector2(520, 120),
-	Vector2(540, 165), Vector2(610, 160), Vector2(680, 190), Vector2(690, 250), Vector2(640, 280),
-	Vector2(580, 250), Vector2(520, 250), Vector2(470, 280), Vector2(430, 300), Vector2(372, 300),
-]
-const GANTRY_TEXT := ["湾岸線 東京", "横浜 15km", "出口 1km", "首都高 C1", "大黒 PA", "羽田 空港", "峠 方面", "港 出口"]
 
 
 static var _loop_s := PackedVector3Array()
@@ -35,10 +22,11 @@ static var _loop_s := PackedVector3Array()
 
 ## Roads first, so city buildings can avoid them.
 static func build_roads(c) -> void:
-	_loop_s = _loop(c)
-	_touge(c)
+	_loop_s = _wangan_loop(c)
+	c.loop_samples = _loop_s
+	c.loop_width = 24.0
 	_island_roads(c)
-	_connectors(c, _loop_s)
+	_lookout(c)
 
 
 static func build_rest(c) -> void:
@@ -162,53 +150,6 @@ static func gap_toward(s: PackedVector3Array, half_width: float, from: Vector2, 
 # ===========================================================================
 # Wangan expressway loop
 
-static func _loop(c) -> PackedVector3Array:
-	var s := spline(LOOP_PTS, true, 2.0)
-	ribbon(c, s, 24.0, 1, true, 0.03)
-	c.loop_samples = s
-	c.loop_width = 24.0
-	var n := s.size()
-	# Lamps in pairs on both sides, every 60 m (none where other roads join)
-	var joins: Array[Vector2] = [Vector2(60, 426), Vector2(300, 426), Vector2(180, -99), Vector2(-233, 180), Vector2(0, 425)]
-	if c.terrain != null:
-		for r in c.terrain.roads:
-			var rs: PackedVector3Array = r["s"]
-			for q in [rs[0], rs[rs.size() - 1]]:
-				if c.ZONE.has_point(Vector2(q.x, q.z)):
-					joins.append(Vector2(q.x, q.z))
-	for i in range(0, n, 30):
-		var t := tangent(s, i, true)
-		for side: float in [-1.0, 1.0]:
-			var l := left_of(t) * side
-			var base := s[i] + l * 13.6
-			var blocked := false
-			for jp in joins:
-				if jp.distance_to(Vector2(base.x, base.z)) < 30.0:
-					blocked = true
-			if blocked:
-				continue
-			_tall_lamp(c, base, -l, "sodium", Color(1.0, 0.62, 0.28), 6.0, 22.0)
-	# Overhead sign gantries
-	var g := 0
-	for i in range(60, n, 230):
-		var t := tangent(s, i, true)
-		var l := left_of(t)
-		var yaw_beam := atan2(l.x, l.z)
-		for side: float in [-1.0, 1.0]:
-			var p := s[i] + l * side * 13.4
-			c.add_box("pole", p + Vector3(0, 3.8, 0), Vector3(0.5, 7.6, 0.5))
-			c.collide(p + Vector3(0, 1.0, 0), Vector3(0.7, 2.0, 0.7))
-		c.add_box("pole", s[i] + Vector3(0, 7.5, 0), Vector3(0.4, 0.5, 27.5), yaw_beam)
-		var face_yaw := atan2(-t.x, -t.z)
-		for side: float in [-1.0, 1.0]:
-			var bp := s[i] + l * side * 6.0 + Vector3(0, 8.6, 0)
-			c.add_box("green_sign", bp, Vector3(9.0, 2.2, 0.2), face_yaw)
-			var txt: String = GANTRY_TEXT[g % GANTRY_TEXT.size()]
-			c.label(txt, bp - t * 0.15, face_yaw, Color(1, 1, 1), 0.016)
-			g += 1
-	return s
-
-
 static func _tall_lamp(c, base: Vector3, toward: Vector3, mat: String, col: Color, energy: float, rng_m: float) -> void:
 	var yaw := atan2(toward.x, toward.z)
 	c.add_box("pole", base + Vector3(0, 4.5, 0), Vector3(0.25, 9.0, 0.25))
@@ -222,103 +163,63 @@ static func _tall_lamp(c, base: Vector3, toward: Vector3, mat: String, col: Colo
 # ===========================================================================
 # Touge mountain road
 
-static func _touge(c) -> void:
-	var s := spline(TOUGE_PTS, false, 2.0)
-	ribbon(c, s, 9.0, 0, false, 0.03)
-	var n := s.size()
-	barriers(c, s, 4.5, false, [], "rail", 2)
-	# Delineator posts
-	for i in range(4, n - 4, 8):
-		for side: float in [-1.0, 1.0]:
-			var p := edge(s, i, false, side, 5.6)
-			c.add_box("vend2", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
-			c.add_box("reflector", p + Vector3(0, 0.95, 0), Vector3(0.14, 0.12, 0.14))
-	# Chevron boards at the sharp bends
-	var last_sign := -100
-	for i in range(6, n - 6):
-		if i - last_sign < 18:
-			continue
-		var t1 := tangent(s, i - 5, false)
-		var t2 := tangent(s, i + 5, false)
-		if t1.angle_to(t2) < 0.75:
-			continue
-		var curv := s[i + 5] + s[i - 5] - s[i] * 2.0
-		curv.y = 0.0
-		if curv.length() < 0.01:
-			continue
-		var outward := -curv.normalized()
-		var p := s[i] + outward * 7.2
-		var yaw := atan2(-outward.x, -outward.z)
-		c.add_box("chev_board", p + Vector3(0, 1.4, 0), Vector3(3.4, 1.0, 0.12), yaw)
-		c.add_box("pole", p + Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12))
-		var turning_left := left_of(tangent(s, i, false)).dot(-outward) > 0.0
-		c.label("<<<" if turning_left else ">>>", p + Vector3(0, 1.4, 0) - outward * 0.08, yaw, Color(1.0, 0.85, 0.1), 0.014)
-		var lb := s[i] + outward * 9.0
-		if not c.near_road(lb.x, lb.z, 0.3):
-			_tall_lamp(c, lb, -outward, "lamp", Color(1.0, 0.72, 0.4), 5.0, 18.0)
-		last_sign = i
-	# Rocks along the road outside the rails
-	for r in 160:
-		var i: int = c._rng.randi_range(0, n - 1)
-		var side := -1.0 if c._rng.randf() < 0.5 else 1.0
-		var p := edge(s, i, false, side, c._rng.randf_range(7.5, 16.0))
-		if c.near_road(p.x, p.z, 2.5):
-			continue
-		var sz: float = c._rng.randf_range(1.2, 4.0)
-		c.add_box("rock", p + Vector3(0, sz * 0.35, 0), Vector3(sz, sz * 0.8, sz * c._rng.randf_range(0.7, 1.4)), c._rng.randf() * TAU)
-	# Lookout spot with vending machines at the first hairpin
+# ===========================================================================
+# Wangan loop and the touge lookout
+
+## The Wangan loop as one closed line (for loop traffic and scenery): its map pieces
+## chained junction to junction.
+static func _wangan_loop(c) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	if c.terrain == null:
+		return out
+	var pieces := []
+	for r in c.terrain.roads:
+		if r["type"] == "wangan":
+			pieces.append(r)
+	if pieces.is_empty():
+		return out
+	var used := {}
+	var cur: Dictionary = pieces[0]
+	var forward := true
+	for _guard in pieces.size():
+		used[cur] = true
+		var s: PackedVector3Array = cur["s"]
+		var seg := s.duplicate()
+		if not forward:
+			seg.reverse()
+		if not out.is_empty():
+			seg = seg.slice(1)
+		out.append_array(seg)
+		var end_node: int = cur["b"] if forward else cur["a"]
+		var nxt: Dictionary = {}
+		for r in pieces:
+			if used.has(r):
+				continue
+			if int(r["a"]) == end_node:
+				nxt = r
+				forward = true
+				break
+			if int(r["b"]) == end_node:
+				nxt = r
+				forward = false
+				break
+		if nxt.is_empty():
+			break
+		cur = nxt
+	if out.size() > 2 and out[0].distance_to(out[out.size() - 1]) < 1.0:
+		out.remove_at(out.size() - 1)
+	return out
+
+
+## Lookout with vending machines at the first hairpin of the inner touge.
+static func _lookout(c) -> void:
 	var lp := Vector2(683, 58)
+	if c.near_road(lp.x, lp.y, 1.0):
+		return
 	c.add_box("lot", Vector3(lp.x, 0.008, lp.y), Vector3(10, 0.016, 14))
 	c._vending(Vector3(lp.x + 3.0, 0.0, lp.y - 5.0), PI * 0.5)
 	c._vending(Vector3(lp.x + 3.0, 0.0, lp.y - 3.8), PI * 0.5)
 	c.label("峠 展望台", Vector3(lp.x + 4.5, 3.0, lp.y), PI * 0.5, Color(1.0, 0.8, 0.4), 0.012)
-
-
-# ===========================================================================
-# Connectors between areas
-
-static func _connectors(c, loop: PackedVector3Array) -> void:
-	var defs := [
-		[Vector2(60, 372), Vector2(60, 426), true],
-		[Vector2(300, 372), Vector2(300, 426), true],
-		[Vector2(180, -12), Vector2(180, -99), true],
-		[Vector2(-12, 180), Vector2(-40, 180), false],
-		[Vector2(-170, 180), Vector2(-233, 180), true],
-		[Vector2(0, 446), Vector2(0, 425), true],
-	]
-	var gaps := []
-	for d in defs:
-		var a: Vector2 = d[0]
-		var b: Vector2 = d[1]
-		var s := PackedVector3Array()
-		var length := a.distance_to(b)
-		var steps := int(ceil(length / 2.0))
-		for k in steps + 1:
-			var p := a.lerp(b, float(k) / steps)
-			s.append(Vector3(p.x, 0.0, p.y))
-		var e := s.size() - 1
-		if _min_dist_full(loop, b) < 3.0:
-			e = _trim_end(s, false, loop, 12.0)
-			_mouth(c, s, e, false, loop, 12.0, 7.0)
-		if e >= 1:
-			ribbon(c, s.slice(0, e + 1), 14.0, 2, false, 0.03)
-		if d[2]:
-			gaps.append(gap_toward(loop, 12.0, a, b))
-	# Island roads leave the loop through openings in its barriers
-	if c.terrain != null:
-		for r in c.terrain.roads:
-			var rs: PackedVector3Array = r["s"]
-			for end in 2:
-				if int(r["a"] if end == 0 else r["b"]) >= 0:
-					continue
-				var a0 := Vector2(rs[0].x, rs[0].z) if end == 0 else Vector2(rs[rs.size() - 1].x, rs[rs.size() - 1].z)
-				if not c.ZONE.has_point(a0) or _min_dist(loop, a0) > 20.0:
-					continue
-				var far := rs[mini(15, rs.size() - 1)] if end == 0 else rs[maxi(rs.size() - 16, 0)]
-				var g := gap_toward(loop, 12.0, Vector2(far.x, far.z), a0)
-				g[1] = float(r["width"]) * 0.5 + 2.5
-				gaps.append(g)
-	barriers(c, loop, 12.0, true, gaps, "barrier", 2)
 
 
 # ===========================================================================
@@ -846,12 +747,12 @@ static func _island_roads(c) -> void:
 			ribbon(c, s.slice(ia, ib + 1), width, mode, false, 0.03)
 		for b in r.get("bridges", []):
 			_bridge(c, s, hw, int(b[0]), int(b[1]), roads[int(b[2])])
-		if jb - ja < 2:
-			continue
+		if jb - ja < 2 or mode == 2:
+			continue # city streets: sidewalks, lamps and zebras come from city.gd
 		var part := s.slice(ja, jb + 1)
 		if mode == 1:
 			barriers(c, part, hw, false, gaps, "barrier", 3)
-			gantry = _expressway_dressing(c, part, hw, gaps, gantry)
+			gantry = _expressway_dressing(c, part, hw, gaps, gantry, r["type"] == "wangan")
 		else:
 			barriers(c, part, hw, false, gaps, "rail", 3)
 			_mountain_dressing(c, part, hw, gaps)
@@ -912,11 +813,11 @@ static func _bridge(c, s: PackedVector3Array, hw: float, i0: int, i1: int, lower
 		i += 6
 
 
-static func _expressway_dressing(c, s: PackedVector3Array, hw: float, gaps: Array, gantry: int) -> int:
+static func _expressway_dressing(c, s: PackedVector3Array, hw: float, gaps: Array, gantry: int, in_zone: bool = false) -> int:
 	var n := s.size()
 	# Lamps in pairs on both sides, evenly every 60 m
 	for i in range(15, n - 15, 30):
-		if _near_gap(s[i], gaps, 6.0) or c.ZONE.has_point(Vector2(s[i].x, s[i].z)):
+		if _near_gap(s[i], gaps, 6.0) or (not in_zone and c.ZONE.has_point(Vector2(s[i].x, s[i].z))):
 			continue
 		var t := tangent(s, i, false)
 		for side: float in [-1.0, 1.0]:

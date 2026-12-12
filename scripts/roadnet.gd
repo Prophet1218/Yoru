@@ -12,8 +12,10 @@ const TYPES := {
 	"autopalya": {"mode": 1, "width": 20.0, "rails": "barrier", "lamps": "sodium", "label": "Autópálya"},
 	"hegyi": {"mode": 0, "width": 9.0, "rails": "rail", "lamps": "touge", "label": "Hegyi út"},
 	"parti": {"mode": 0, "width": 11.0, "rails": "rail", "lamps": "touge", "label": "Parti út"},
+	"varosi": {"mode": 2, "width": 12.0, "rails": "none", "lamps": "city", "label": "Városi utca"},
+	"wangan": {"mode": 1, "width": 24.0, "rails": "barrier", "lamps": "sodium", "label": "Wangan"},
 }
-const TYPE_ORDER := ["autopalya", "hegyi", "parti"]
+const TYPE_ORDER := ["autopalya", "hegyi", "parti", "varosi", "wangan"]
 
 const SAMPLE_STEP := 2.0
 const SNAP_NODE := 26.0   # clicking this close to a junction connects to it
