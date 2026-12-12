@@ -682,7 +682,7 @@ func _update_hover(cam: Camera3D, screen: Vector2) -> void:
 	var snap := {}
 	if tool == "draw":
 		snap = _snap_at(cam, screen, -1)
-	var changed_h := not _same_handle(h, _hover) or snap.get("pos", Vector2.INF) != _snap.get("pos", Vector2.INF)
+	var changed_h: bool = not _same_handle(h, _hover) or snap.get("pos", Vector2.INF) != _snap.get("pos", Vector2.INF)
 	_hover = h
 	_snap = snap
 	if changed_h or tool == "draw" or tool in BRUSHES:
