@@ -768,7 +768,8 @@ static func _mouth(c, s: PackedVector3Array, i: int, from_start: bool, host: Pac
 	var local := _local_host(host, s[i], 220.0)
 	if local.is_empty():
 		return
-	var edge := hhw - 1.4
+	# stop exactly at the joined road's edge: its own edge line and lanes stay visible
+	var edge := hhw
 	var step := 1 if from_start else -1
 	# first sample (from the joining end) that is out at the host's edge
 	var k0 := 0 if from_start else n - 1
@@ -785,7 +786,7 @@ static func _mouth(c, s: PackedVector3Array, i: int, from_start: bool, host: Pac
 		var wh := hw + 5.0 * (1.0 - u) * (1.0 - u)
 		var t := tangent(s, k, false)
 		var l := left_of(t)
-		var y := s[k].y + 0.06
+		var y := s[k].y + 0.035
 		for side in 2:
 			var dir := l if side == 0 else -l
 			var w := wh

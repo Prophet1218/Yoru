@@ -268,6 +268,8 @@ def resolve_roads(defs):
 
 
 CLEARANCE = 7.5
+LANDING = 20.0     # level stretch of a joining road beyond the edge of the road it joins
+JUNCTION_TOL = 0.15  # max height step allowed where roads meet (build fails above this)
 
 
 def bridges(roads, overrides):
@@ -329,6 +331,25 @@ def bridges(roads, overrides):
 
 def found_pts(found, roads):
     return [roads[c[1]]["s"][c[2]] for c in found]
+
+
+def host_y(o, x, z):
+    """(distance, height) of road o's centreline at the point nearest to (x, z),
+    interpolated along the segment so it changes smoothly."""
+    hs = o["s"]
+    d = np.hypot(hs[:, 0] - x, hs[:, 2] - z)
+    j = int(np.argmin(d))
+    best = (float(d[j]), float(hs[j, 1]))
+    for k in (j - 1, j + 1):
+        if 0 <= k < len(hs):
+            a = hs[min(j, k)]; b = hs[max(j, k)]
+            ab = np.array([b[0] - a[0], b[2] - a[2]]); ap = np.array([x - a[0], z - a[2]])
+            t = float(np.clip(ap @ ab / (ab @ ab + 1e-9), 0, 1))
+            q = np.array([a[0] + ab[0] * t, a[2] + ab[1] * t])
+            dd = float(np.hypot(q[0] - x, q[1] - z))
+            if dd < best[0]:
+                best = (dd, float(a[1] + (b[1] - a[1]) * t))
+    return best
 
 
 def tangent2(s, i):
@@ -406,17 +427,28 @@ def main(preview=None):
         # endpoints inside the flat zone sit on y=0
         zf = bilinear(fz, s[:, 0], s[:, 1])
         y = y * np.clip(zf * 3, 0, 1)
-        # endpoints that join an earlier road take its height (junctions match)
+        # Junctions: where a road end joins an earlier road, the joining road runs level
+        # with that road for LANDING metres beyond its edge (also along shallow merges),
+        # so the junction is one flat surface; the grade limit then ramps it away.
         fixed = {}
         for end in (0, len(s) - 1):
-            best = None
+            host = None
             for o in roads:
                 d = np.hypot(o["s"][:, 0] - s[end, 0], o["s"][:, 2] - s[end, 1])
-                j = int(np.argmin(d))
-                if d[j] < o["width"] * 0.5 + 12 and (best is None or d[j] < best[0]):
-                    best = (d[j], o["s"][j, 1])
-            if best:
-                fixed[end] = best[1]
+                if d.min() < o["width"] * 0.5 + 12 and (host is None or d.min() < host[1]):
+                    host = (o, d.min())
+            if host is None:
+                continue
+            o = host[0]
+            reach = o["width"] * 0.5 + LANDING
+            step = 1 if end == 0 else -1
+            i = end
+            while 0 <= i < len(s):
+                dj, yj = host_y(o, s[i, 0], s[i, 1])
+                if dj > reach:
+                    break
+                fixed[i] = yj
+                i += step
         g = (0.11 if r["mode"] == 0 else 0.07) * 2.0
         r["glim"] = g / 2.0
         for _ in range(3):
@@ -430,6 +462,18 @@ def main(preview=None):
                     y[i] = np.clip(y[i], y[i + 1] - g, y[i + 1] + g)
         for i, v in fixed.items():
             y[i] = v
+        if fixed:
+            free = np.ones(len(y), bool); free[list(fixed)] = False
+            for _ in range(6):
+                ys = y.copy()
+                ys[1:-1] = (y[:-2] + y[1:-1] * 2 + y[2:]) / 4
+                y = np.where(free, ys, y)
+            for i in range(1, len(y)):
+                if free[i]:
+                    y[i] = np.clip(y[i], y[i - 1] - g, y[i - 1] + g)
+            for i in range(len(y) - 2, -1, -1):
+                if free[i]:
+                    y[i] = np.clip(y[i], y[i + 1] - g, y[i + 1] + g)
         y = np.where(zf * 3 < 1, y, np.maximum(y, 1.2))
         r["s"] = np.column_stack([s[:, 0], y, s[:, 1]])
         roads.append(r)
@@ -492,10 +536,41 @@ def main(preview=None):
             under[b[0]:b[1] + 1] = -1e9
         grade = np.abs(np.diff(s[:, 1])) / 2.0
         print(f"{r['name']:12s} len {len(s)*2:6.0f} m  y {s[:,1].min():6.1f}..{s[:,1].max():6.1f}  max grade {grade.max():.3f}  min terr-under {np.min(s[:,1]-under):.2f}  sea pts {(bilinear(Hf,s[:,0],s[:,2])<0).sum()}")
+    bad = check_junctions(roads)
     json.dump(info, open("world/world.json", "w"), separators=(",", ":"))
+    if bad:
+        print(f"JUNCTION CHECK FAILED: {bad} junction(s) with a step above {JUNCTION_TOL} m")
+        sys.exit(1)
     print("grid", NX, NZ, "land", land_frac, "max h", H.max())
     if preview:
         render(H, roads, preview)
+
+def check_junctions(roads):
+    """Every road end that meets another road must be level with it out to its edge + 8 m."""
+    bad = 0
+    for ri, r in enumerate(roads):
+        s = r["s"]
+        for end in (0, len(s) - 1):
+            for oi, o in enumerate(roads):
+                if oi == ri:
+                    continue
+                d0 = np.hypot(o["s"][:, 0] - s[end, 0], o["s"][:, 2] - s[end, 2])
+                if d0.min() > o["width"] * 0.5 + 12:
+                    continue
+                step = 1 if end == 0 else -1
+                worst = 0.0
+                i = end
+                while 0 <= i < len(s):
+                    dj, yj = host_y(o, s[i, 0], s[i, 2])
+                    if dj > o["width"] * 0.5 + 8.0:
+                        break
+                    worst = max(worst, abs(s[i, 1] - yj))
+                    i += step
+                ok = worst <= JUNCTION_TOL
+                bad += 0 if ok else 1
+                print(f"junction {r['name']}[{'start' if end == 0 else 'end'}] -> {o['name']}: max step {worst:.2f} m {'ok' if ok else 'FAIL'}")
+    return bad
+
 
 def render(H, roads, path):
     from PIL import Image, ImageDraw
