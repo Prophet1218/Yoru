@@ -38,6 +38,7 @@ func _enter_tree() -> void:
 	add_control_to_dock(DOCK_SLOT_RIGHT_UL, _dock)
 	scene_changed.connect(_on_scene_changed)
 	_on_scene_changed(EditorInterface.get_edited_scene_root())
+	print("Yoru térképszerkesztő betöltve")
 
 
 func _exit_tree() -> void:
@@ -248,6 +249,7 @@ func _build_dock() -> VBoxContainer:
 	help.text = """Kamera: jobb egérgomb + WASD, görgő = zoom, felülnézet: Num 7.
 Út rajzolása: kattints pontonként. Ha egy másik útra vagy kereszteződésre kattintasz, oda csatlakozik (kereszteződés jön létre), és kész. Enter = kész szabad véggel, Esc = mégse.
 Kijelölés: húzd a pontokat és kereszteződéseket. Dupla klikk egy úton = új töréspont. Delete = törlés.
+Ha a sziget távoli része nem látszik: a 3D nézet Nézet (Perspective) menüjében a Beállítások alatt növeld a Z-Far értékét (pl. 20000).
 Ha kész: Világ generálása, aztán F5."""
 	v.add_child(help)
 	return v

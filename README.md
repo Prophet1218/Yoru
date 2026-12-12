@@ -1,4 +1,4 @@
-# Yoru 夜 – 1.10.1
+# Yoru 夜 – 1.11.0
 
 Neonfényes éjszakai JDM drift játék Androidra, döntött felülnézetből, pixel art hatással.
 Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
@@ -13,6 +13,15 @@ Godot 4.5+ projekt; minden (város, autó, fények, hang) kódból épül fel.
 - Drift-pontozás szorzóval (×1…×8), ütközéskor a folyamatban lévő drift pontjai elvesznek, a rekord mentődik
 - Valós idejű, szintetizált motorhang és gumicsikorgás
 - Irányítás: érintőgombok, kontroller vagy billentyűzet
+
+## Újdonságok az 1.11.0-ban
+
+- **Új térképszerkesztő a Godotban**, a böngészős helyett (lásd lent). A kereszteződés külön elem: ha egy utat egy másikra rajzolsz, kereszteződés jön létre, a fő út ott kettéválik.
+- **Kereszteződések a pontokból:** a játék minden kereszteződést egy sík felületként épít fel a kereszteződés magasságában, lekerekített sarkokkal. A becsatlakozó utak a kör szélén érnek véget, a szalagkorlát ott megszakad. Nincs többé utólag ráragasztott torkolat.
+- **A főút folyamatos marad:** ahol egy út egy kereszteződésen halad át, a két darabja egy íven megy tovább, nem törik meg.
+- **Stabilabb útgörbék** (centripetális Catmull-Rom): rövid szakasznál sincs hurok vagy kiugrás.
+- **A mostani térképed átalakítva:** 17 útszakasz és 9 kereszteződés. Ahol egy út nagyon lapos szögben futott be (15–37°), azt 60°-osra igazítottam, hogy rendes T-kereszteződés legyen.
+- **A világot GDScript generálja** a Python helyett: a szerkesztőben gombnyomásra, a GitHubon ugyanez a kód. A kereszteződések magasságát úgy állítja be, hogy minden útszakasz a megengedett emelkedőn belül maradjon, és megméri, hogy minden kereszteződés szintben van-e.
 
 ## Javítások az 1.10.1-ben
 
@@ -152,16 +161,21 @@ a **Releases** oldalon jelenik meg (`Yoru-<verzió>.apk`). Az aláíró kulcs a
 `ci/yoru.keystore` (személyes használatra, így minden build frissítésként
 települ a korábbira).
 
-## Térképszerkesztő
+## Térképszerkesztő (Godot)
 
-1. Nyisd meg böngészőben a `tools/terkepszerkeszto.html` fájlt (dupla katt a fájlra a Yoru mappában).
-2. Ecsettel emelheted, süllyesztheted, simíthatod a hegyeket, festhetsz szárazföldet és tengert, és pontokból utakat rajzolhatsz. A városi rész zárolt.
-3. **Exportálás fájlba** → a `yoru_map.json` a Letöltések mappába kerül. Másold ide: `world/design/yoru_map.json`.
-4. Commit és push a GitHub Desktoppal. A GitHub legenerálja belőle a szigetet, visszatölti a `world/` fájlokat, és elkészíti az APK-t. Pár perc múlva **Pull origin**, és F5-tel kipróbálhatod.
+1. Nyisd meg a projektet a Godotban. A jobb oldalon megjelenik a **Yoru térkép** panel. Ha nem látod: *Projekt → Projektbeállítások → Bővítmények*, ott kapcsold be a „Yoru térképszerkesztő”-t.
+2. Kattints a **Térkép megnyitása** gombra (vagy nyisd meg az `editor/terkepszerkeszto.tscn` jelenetet). Kamera: jobb egérgomb + WASD, görgő = zoom, felülnézet: Num 7.
+3. Eszközök:
+   - **Út rajzolása:** kattints pontonként. Ha egy meglévő útra vagy kereszteződésre kattintasz, oda csatlakozik (kereszteződés jön létre), és az út kész. Enter = kész szabad véggel, Esc = mégse. Az útfajtát (autópálya / hegyi / parti) a listából választod.
+   - **Kijelölés / mozgatás:** húzd a töréspontokat (fehér) és a kereszteződéseket (zöld). Dupla klikk egy úton = új töréspont, Delete = törlés. Kijelölt kereszteződésnél a sugár állítható (0 = automatikus).
+   - **Domborzat:** emelés, süllyesztés, lapítás, simítás, szárazföld, tenger. Az ecset mérete és erőssége csúszkával állítható.
+   - **Visszavonás / Újra** (Ctrl+Z / Ctrl+Y a 3D nézetben).
+4. **Világ generálása:** elmenti a `world/map.json`-t, és legenerálja belőle a játék világát. A panelen látod, hogy minden kereszteződés szintben van-e. Utána F5.
+5. Commit és push a GitHub Desktoppal. A GitHub ugyanígy legenerálja a világot, és elkészíti az APK-t.
 
 ## Források
 
 - Kenney asset csomagok (Car Kit, Nature Kit, City Kit Roads, City Kit Commercial) – [kenney.nl](https://kenney.nl), CC0
 - Klasszikus fizikai mód: [spacejack/carphysics2d](https://github.com/spacejack/carphysics2d) (Mike Linkovich, MIT), Marco Monster „Car Physics for Games” írása alapján
 - Autómodell: ["Nissan GTR"](https://sketchfab.com) – David Sirera, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
-- A sziget domborzatát és útjait a `tools/worldgen/gen.py` generálja (`world/` mappa). Módosítás után: `python3 tools/worldgen/gen.py elonezet.png`
+- A sziget a `world/map.json`-ból készül (térképszerkesztő: `addons/yoru_map`, generálás: `scripts/world_bake.gd`).

@@ -46,13 +46,15 @@ func _initialize() -> void:
 	print("EDCHECK brush raise %.2f -> %.2f" % [h0, ed.height(mid.x + 300, mid.y + 300)])
 	ed.undo()
 	# picking through a camera looking down
+	var sv := SubViewport.new()
+	sv.size = Vector2i(800, 600)
+	root.add_child(sv)
 	var cam := Camera3D.new()
-	root.add_child(cam)
+	sv.add_child(cam)
 	await process_frame
-	cam.look_at_from_position(Vector3(mid.x, 900, mid.y + 300), Vector3(mid.x, 0, mid.y))
+	cam.look_at_from_position(Vector3(mid.x, 900, mid.y + 300), Vector3(mid.x, ed.height(mid.x, mid.y), mid.y))
 	cam.make_current()
-	var vp := root.get_visible_rect().size
-	var hit: Vector3 = ed.ground_hit(cam, vp * 0.5)
+	var hit: Vector3 = ed.ground_hit(cam, Vector2(400, 300))
 	print("EDCHECK ground hit %s (aim %s)" % [hit, mid])
 	# bake the edited map into a temp folder
 	DirAccess.make_dir_recursive_absolute("user://bake_test")
