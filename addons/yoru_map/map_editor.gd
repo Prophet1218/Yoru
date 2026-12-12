@@ -6,7 +6,8 @@ extends Node3D
 ##    (a junction is created, or two ends of the same road type melt into one road);
 ##  - drag a road end out of a junction: it detaches, and a road that then runs
 ##    straight through melts back into one piece;
-##  - draw roads, move/insert/delete points, terrain brushes, undo.
+##  - roads that cross become a junction automatically (the island is flat);
+##  - draw roads, move/insert/delete points, land/sea brush, undo.
 ## The plugin (plugin.gd) forwards the 3D viewport's mouse and keys here.
 
 const RoadNet := preload("res://scripts/roadnet.gd")
@@ -24,7 +25,7 @@ const ROAD_COLORS := {
 	"hegyi": Color(0.78, 0.55, 1.0),
 	"parti": Color(0.3, 0.9, 0.85),
 }
-const BRUSHES := ["raise", "lower", "flatten", "smooth", "land", "sea"]
+const BRUSHES := ["land", "sea"]
 
 var m: Dictionary = {}
 var tool := "select"
@@ -55,7 +56,6 @@ var _detached := false
 var _snap: Dictionary = {}
 var _hover: Dictionary = {}
 var _brush_last := Vector3.INF
-var _flatten_h := 0.0
 var _splines: Array = []
 var _radii := {}
 
@@ -115,7 +115,13 @@ func reload() -> void:
 # ---------------------------------------------------------------------------
 # Terrain preview (16 m painted grid, hill-shaded vertex colours)
 
-func height(x: float, z: float) -> float:
+## The island is flat: everything drivable is at height 0.
+func height(_x: float, _z: float) -> float:
+	return 0.0
+
+
+## Painted land/sea value (> 0.5 = land).
+func land_value(x: float, z: float) -> float:
 	if m.is_empty():
 		return 0.0
 	return WorldBake._sample(m["h"], m["nx"], m["nz"], m["x0"], m["z0"], m["step"], x, z)
@@ -156,12 +162,9 @@ func _build_chunk(mi: MeshInstance3D) -> void:
 	for iz in range(cz, ez + 1):
 		for ix in range(cx, ex + 1):
 			var y: float = h[iz * nx + ix]
-			verts.append(Vector3(x0 + ix * st, maxf(y, -2.0), z0 + iz * st))
-			var hx: float = h[iz * nx + mini(ix + 1, nx - 1)] - h[iz * nx + maxi(ix - 1, 0)]
-			var hz: float = h[mini(iz + 1, nz - 1) * nx + ix] - h[maxi(iz - 1, 0) * nx + ix]
-			var n := Vector3(-hx, 2.0 * st, -hz).normalized()
-			var shade := clampf(n.dot(Vector3(-0.5, 0.75, -0.45).normalized()) * 1.1, 0.35, 1.15)
-			cols.append(_height_color(y) * shade)
+			var is_land := y > 0.5
+			verts.append(Vector3(x0 + ix * st, 0.0 if is_land else -1.5, z0 + iz * st))
+			cols.append(Color(0.33, 0.52, 0.27) if is_land else Color(0.08, 0.22, 0.42))
 	for iz in ez - cz:
 		for ix in ex - cx:
 			var a := iz * w + ix
@@ -668,7 +671,6 @@ func handle_input(cam: Camera3D, event: InputEvent) -> bool:
 					_draw_click(cam, mb.position, Vector2(hit.x, hit.z))
 			elif tool in BRUSHES and hit != Vector3.INF:
 				_push_undo()
-				_flatten_h = height(hit.x, hit.z)
 				_dragging = true
 				_brush_last = Vector3.INF
 				_apply_brush(hit)
@@ -713,7 +715,7 @@ func _update_hover(cam: Camera3D, screen: Vector2) -> void:
 		_redraw_handles()
 	var txt := ""
 	if _mouse_world != Vector3.INF:
-		txt = "x %.0f  z %.0f  magasság %.0f m" % [_mouse_world.x, _mouse_world.z, height(_mouse_world.x, _mouse_world.z)]
+		txt = "x %.0f  z %.0f  %s" % [_mouse_world.x, _mouse_world.z, "szárazföld" if land_value(_mouse_world.x, _mouse_world.z) > 0.5 else "tenger"]
 	match h.get("kind", ""):
 		"node":
 			txt += "  ·  kereszteződés (húzd: mozgatás)"
@@ -829,17 +831,19 @@ func _drag_release() -> void:
 		var end := 0 if int(selection["i"]) == 0 else 1
 		var what := _attach_end(r, end, _snap)
 		_snap = {}
+		RoadNet.resolve_crossings(m)
 		_heal_all()
 		selection = {"kind": "road", "rid": rid} if _ri(rid) >= 0 else {}
 		_refresh()
 		_set_dirty(what)
 		return
 	_snap = {}
+	var cr := RoadNet.resolve_crossings(m)
 	_heal_all()
 	if selection.has("rid") and _ri(int(selection["rid"])) < 0:
 		selection = {}
 	_refresh()
-	_set_dirty("Áthelyezve.")
+	_set_dirty("Áthelyezve." + (" Keresztezésből kereszteződés: %d." % cr if cr > 0 else ""))
 
 
 func _selection_text() -> String:
@@ -1045,10 +1049,11 @@ func _finish(end_id: int) -> void:
 	RoadNet.snap_ends(m)
 	_drawing.clear()
 	_draw_start = []
+	var cr := RoadNet.resolve_crossings(m)
 	_heal_all()
 	selection = {"kind": "road", "rid": rid} if _ri(rid) >= 0 else {}
 	_refresh()
-	_set_dirty("Új út: %s." % RoadNet.TYPES[road_type]["label"])
+	_set_dirty("Új út: %s.%s" % [RoadNet.TYPES[road_type]["label"], " Keresztezésből kereszteződés: %d." % cr if cr > 0 else ""])
 
 
 # ---------------------------------------------------------------------------
@@ -1164,7 +1169,6 @@ func _apply_brush(p: Vector3) -> void:
 	var cx := (p.x - float(m["x0"])) / st
 	var cz := (p.z - float(m["z0"])) / st
 	var rc := brush_radius / st
-	var src := h.duplicate()
 	for iz in range(maxi(int(cz - rc) - 1, 0), mini(int(cz + rc) + 2, nz)):
 		for ix in range(maxi(int(cx - rc) - 1, 0), mini(int(cx + rc) + 2, nx)):
 			var d := Vector2(ix - cx, iz - cz).length() / rc
@@ -1173,18 +1177,6 @@ func _apply_brush(p: Vector3) -> void:
 			var w := (1.0 - d * d) * (1.0 - d * d) * brush_strength
 			var i := iz * nx + ix
 			match tool:
-				"raise":
-					h[i] += 6.0 * w
-				"lower":
-					h[i] -= 6.0 * w
-				"flatten":
-					h[i] = lerpf(h[i], _flatten_h, minf(w * 1.5, 1.0))
-				"smooth":
-					var acc := 0.0
-					for dz in range(-1, 2):
-						for dx in range(-1, 2):
-							acc += src[clampi(iz + dz, 0, nz - 1) * nx + clampi(ix + dx, 0, nx - 1)]
-					h[i] = lerpf(h[i], acc / 9.0, minf(w * 1.5, 1.0))
 				"land":
 					if h[i] < 4.0:
 						h[i] = lerpf(h[i], 4.0, minf(w * 2.0, 1.0))
@@ -1263,6 +1255,10 @@ func bake() -> String:
 	if not save():
 		return "Mentési hiba."
 	var res: Dictionary = WorldBake.bake(m)
+	if int(res["crossings"]) > 0:
+		m = res["map"]
+		RoadNet.save_map(m)
+		_refresh()
 	var lines: PackedStringArray = res["log"]
 	var bad := PackedStringArray()
 	for l in lines:
@@ -1270,8 +1266,8 @@ func bake() -> String:
 			bad.append(l)
 	var text := "Világ legenerálva (%s). " % lines[lines.size() - 1]
 	if res["ok"]:
-		text += "Minden kereszteződés szintben van. Indíthatod F5-tel."
+		text += "Indíthatod F5-tel."
 	else:
-		text += "%d kereszteződésnél lépcső maradt:\n%s" % [res["errors"], "\n".join(bad)]
+		text += "Hiba:\n%s" % "\n".join(bad)
 	changed.emit(text)
 	return text

@@ -12,6 +12,10 @@ func _initialize() -> void:
 		quit(1)
 		return
 	var res: Dictionary = Bake.bake(m)
+	if int(res["crossings"]) > 0:
+		# crossings became junctions: keep them in the map file too
+		RoadNet.save_map(res["map"])
+		print("BAKE: map.json frissítve (%d új kereszteződés)" % res["crossings"])
 	for line in res["log"]:
 		print("BAKE: ", line)
 	print("BAKE_RESULT ok=%s errors=%d" % [res["ok"], res["errors"]])

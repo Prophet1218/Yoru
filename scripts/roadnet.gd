@@ -333,18 +333,26 @@ static func split_road(m: Dictionary, ri: int, p: Vector2) -> int:
 	var r: Dictionary = m["roads"][ri]
 	var near := nearest_on_road(m, ri, p)
 	var q: Vector2 = near[1]
-	var k: int = near[2]
 	var pts: Array = r["pts"]
-	var n := pts.size()
 	var nid := next_id(m["nodes"])
 	for end in 2:
-		var ep: Vector2 = pts[0] if end == 0 else pts[n - 1]
+		var ep: Vector2 = pts[0] if end == 0 else pts[pts.size() - 1]
 		var key := "a" if end == 0 else "b"
 		if ep.distance_to(q) < SN and int(r[key]) < 0:
 			m["nodes"].append({"id": nid, "x": ep.x, "z": ep.y, "r": 0.0})
 			r[key] = nid
 			return nid
 	m["nodes"].append({"id": nid, "x": q.x, "z": q.y, "r": 0.0})
+	split_at(m, ri, int(near[2]), q, nid)
+	return nid
+
+
+## Splits road ri on its control segment k at point q, both halves meeting at node nid.
+static func split_at(m: Dictionary, ri: int, k: int, q: Vector2, nid: int) -> void:
+	const SN := 15.0
+	var r: Dictionary = m["roads"][ri]
+	var pts: Array = r["pts"]
+	var n := pts.size()
 	var cut_a := k + 1   # first keeps pts[0 .. cut_a-1]
 	var cut_b := k + 1   # second keeps pts[cut_b ..]
 	if k > 0 and (pts[k] as Vector2).distance_to(q) < SN:
@@ -363,7 +371,107 @@ static func split_road(m: Dictionary, ri: int, p: Vector2) -> int:
 	r["b"] = nid
 	var r2 := {"id": next_id(m["roads"]), "name": r["name"], "type": r["type"], "a": nid, "b": old_b, "pts": second}
 	m["roads"].insert(ri + 1, r2)
-	return nid
+
+
+## Every place where roads cross (away from junctions) becomes a junction: both roads
+## are split there and share a node. Also handles a road crossing itself.
+## Returns the number of junctions added.
+static func resolve_crossings(m: Dictionary) -> int:
+	var added := 0
+	for _iter in 200:
+		var c := _find_crossing(m)
+		if c.is_empty():
+			break
+		var p: Vector2 = c["p"]
+		var nid := next_id(m["nodes"])
+		m["nodes"].append({"id": nid, "x": p.x, "z": p.y, "r": 0.0})
+		var ri: int = c["ri"]
+		var rj: int = c["rj"]
+		var ki: int = c["ki"]
+		var kj: int = c["kj"]
+		if ri == rj:
+			# split at the later pass first, then the earlier one (indices stay valid)
+			split_at(m, ri, maxi(ki, kj), p, nid)
+			split_at(m, ri, mini(ki, kj), p, nid)
+		else:
+			# split the later road in the list first so the earlier index stays valid
+			var hi := maxi(ri, rj)
+			var lo := mini(ri, rj)
+			split_at(m, hi, kj if hi == rj else ki, p, nid)
+			split_at(m, lo, ki if lo == ri else kj, p, nid)
+		snap_ends(m)
+		added += 1
+	return added
+
+
+## First crossing between two road curves (or a curve and itself) that is not near a
+## junction: {p, ri, ki, rj, kj} (k = control segment) or {}.
+static func _find_crossing(m: Dictionary) -> Dictionary:
+	var roads: Array = m["roads"]
+	var cell := 40.0
+	var grid := {}
+	var polys := []
+	for ri in roads.size():
+		var pts: Array = roads[ri]["pts"]
+		var pre := continuation(m, ri, 0)
+		var post := continuation(m, ri, 1)
+		var dense := PackedVector2Array()
+		var segk := PackedInt32Array()
+		for k in pts.size() - 1:
+			for t in 12:
+				dense.append(seg_point(pts, k, t / 12.0, false, pre, post))
+				segk.append(k)
+		dense.append(pts[pts.size() - 1])
+		segk.append(pts.size() - 2)
+		polys.append([dense, segk])
+		for i in dense.size() - 1:
+			var a := dense[i]
+			var b := dense[i + 1]
+			var x0 := floori(minf(a.x, b.x) / cell)
+			var x1 := floori(maxf(a.x, b.x) / cell)
+			var z0 := floori(minf(a.y, b.y) / cell)
+			var z1 := floori(maxf(a.y, b.y) / cell)
+			for gx in range(x0, x1 + 1):
+				for gz in range(z0, z1 + 1):
+					var key := Vector2i(gx, gz)
+					if not grid.has(key):
+						grid[key] = []
+					grid[key].append(Vector2i(ri, i))
+	var node_pts := []
+	for n in m["nodes"]:
+		node_pts.append(Vector2(n["x"], n["z"]))
+	for key in grid:
+		var list: Array = grid[key]
+		for u in list.size():
+			for v in range(u + 1, list.size()):
+				var A: Vector2i = list[u]
+				var B: Vector2i = list[v]
+				if A.x == B.x and absi(A.y - B.y) < 4:
+					continue
+				var da: PackedVector2Array = polys[A.x][0]
+				var db: PackedVector2Array = polys[B.x][0]
+				var hit = Geometry2D.segment_intersects_segment(da[A.y], da[A.y + 1], db[B.y], db[B.y + 1])
+				if hit == null:
+					continue
+				var p: Vector2 = hit
+				var near_node := false
+				for np: Vector2 in node_pts:
+					if np.distance_to(p) < 12.0:
+						near_node = true
+						break
+				if near_node:
+					continue
+				# not at the very ends of a road (those are joins, not crossings)
+				var ra: PackedVector2Array = da
+				var rb: PackedVector2Array = db
+				if p.distance_to(ra[0]) < 8.0 or p.distance_to(ra[ra.size() - 1]) < 8.0 or p.distance_to(rb[0]) < 8.0 or p.distance_to(rb[rb.size() - 1]) < 8.0:
+					continue
+				var ka: int = (polys[A.x][1] as PackedInt32Array)[A.y]
+				var kb: int = (polys[B.x][1] as PackedInt32Array)[B.y]
+				if A.x == B.x and ka == kb:
+					continue
+				return {"p": p, "ri": A.x, "ki": ka, "rj": B.x, "kj": kb}
+	return {}
 
 
 ## What a click at p would attach to: ["node", id] / ["road", road index] / [].

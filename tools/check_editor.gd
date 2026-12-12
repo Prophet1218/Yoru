@@ -58,11 +58,21 @@ func _initialize() -> void:
 	print("EDCHECK undo x3: roads=%d nodes=%d (expect %d/%d)" % [ed.m["roads"].size(), ed.m["nodes"].size(), roads0, nodes0])
 	ed.redo()
 	print("EDCHECK redo: roads=%d nodes=%d" % [ed.m["roads"].size(), ed.m["nodes"].size()])
-	# 6. terrain brush
-	ed.set_tool("raise")
-	var h0: float = ed.height(mid.x + 300, mid.y + 300)
+	# 6. land/sea brush
+	ed.set_tool("sea")
+	var h0: float = ed.land_value(mid.x + 300, mid.y + 300)
+	ed.brush_strength = 1.0
 	ed._apply_brush(Vector3(mid.x + 300, 0, mid.y + 300))
-	print("EDCHECK brush raise %.2f -> %.2f" % [h0, ed.height(mid.x + 300, mid.y + 300)])
+	print("EDCHECK brush sea %.2f -> %.2f" % [h0, ed.land_value(mid.x + 300, mid.y + 300)])
+	ed.undo()
+	# 6b. a road drawn across another road gets a junction at the crossing
+	var nodes_before: int = ed.m["nodes"].size()
+	ed.road_type = "parti"
+	ed._push_undo()
+	ed._drawing.assign([mid + off * 0.6, mid - off * 0.6])
+	ed._draw_start = []
+	ed._finish(-1)
+	print("EDCHECK draw across: nodes %d -> %d (crossing junction expected)" % [nodes_before, ed.m["nodes"].size()])
 	ed.undo()
 	print("EDCHECK preview roads=%d junctions=%d" % [ed._road_meshes.size(), ed._junction_meshes.size()])
 	# 7. bake the edited map into a temp folder

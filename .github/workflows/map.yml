@@ -28,7 +28,7 @@ jobs:
       - name: Publish baked world to the bake-out branch (for inspection)
         if: always()
         run: |
-          mkdir -p /tmp/out && cp world/terrain.bin world/beach.bin world/world.json bake.log /tmp/out/ || true
+          mkdir -p /tmp/out && cp world/terrain.bin world/beach.bin world/world.json world/map.json bake.log /tmp/out/ || true
           cd /tmp/out
           git init -q -b bake-out
           git config user.name "github-actions"

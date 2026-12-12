@@ -10,10 +10,6 @@ const SCENE := "res://editor/terkepszerkeszto.tscn"
 const TOOLS := [
 	["select", "Kijelölés / mozgatás"],
 	["draw", "Út rajzolása"],
-	["raise", "Emelés"],
-	["lower", "Süllyesztés"],
-	["flatten", "Lapítás"],
-	["smooth", "Simítás"],
 	["land", "Szárazföld"],
 	["sea", "Tenger"],
 ]
@@ -215,7 +211,7 @@ func _build_dock() -> VBoxContainer:
 	_brush_size = HSlider.new()
 	_brush_size.min_value = 16
 	_brush_size.max_value = 400
-	_brush_size.value = 80
+	_brush_size.value = 120
 	_brush_size.value_changed.connect(_on_brush_size)
 	island.add_child(_brush_size)
 	island.add_child(_label("Ecset erőssége"))
@@ -262,6 +258,7 @@ Leválasztás: egy kereszteződésből a színes rombuszt húzd ki.
 Út rajzolása: kattints pontonként; másik útra kattintva oda csatlakozik, és kész. Enter = kész szabad véggel, Esc = mégse.
 Kijelölés: húzd a pontokat (fehér) és a kereszteződéseket (zöld). Dupla klikk egy úton = új töréspont. Delete = törlés.
 Ha a sziget távoli része nem látszik: a 3D nézet Perspektíva menüjében a Nézet beállításai alatt növeld a Z-Far értékét (pl. 20000).
+A sziget sík: ahol két út keresztezi egymást, ott magától kereszteződés lesz. A Sziget fülön szárazföldet és tengert festhetsz.
 Ha kész: Világ generálása, aztán F5."""
 	v.add_child(help)
 	return v
@@ -277,7 +274,7 @@ func _button(text: String, cb: Callable) -> Button:
 
 ## Switching tabs picks that tab's main tool.
 func _on_tab(i: int) -> void:
-	var key := "select" if i == 0 else "raise"
+	var key := "select" if i == 0 else "land"
 	(_tool_buttons[key] as Button).button_pressed = true
 	_on_tool(key)
 
